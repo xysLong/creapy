@@ -7,9 +7,11 @@ class VisitsToolbar(QWidget):
     AVAILABLE_DISPLAY = ["Timeline", "Visits (table)", "Episodes (table)", "Totals per stimulus (table)",
                          "Summary per stimulus (table)", "Session summary (table)", "Stimulus sequence (table)"]
     NEEDS_CLOCK = ["Timeline", "Episodes (table)", "Stimulus sequence (table)"]
-    AVAILABLE_UNIT = ["Snapshots", "Areas (ticked in Areas of Interest)"]
+    AVAILABLE_UNIT = ["Stimuli", "Areas (ticked in Areas of Interest)"]
     AVAILABLE_MERGE = [0., 0.5, 1., 2., 3., 5., 10., 20., 30., None]   # None: whatever the pause
     DEFAULT_MERGE = 2.
+    AVAILABLE_MIN_STAY = [0., 0.5, 1., 2., 3., 5., 10.]   # s of fixation time; shorter stays are brief glances
+    DEFAULT_MIN_STAY = 0.
 
     def __init__(self, update_callback, parent=None):
         super().__init__(parent)
@@ -39,8 +41,8 @@ class VisitsToolbar(QWidget):
         self.display_selector.addItems(self.AVAILABLE_DISPLAY)
         self.display_selector.currentIndexChanged.connect(self.update_callback)
         top_layout.addWidget(self.display_selector)
-        self.hint = utils.add_hint(top_layout, "Every visit of every snapshot on the recording clock: the order in "
-                                               "which the walls were looked at, returns, and the time between.")
+        self.hint = utils.add_hint(top_layout, "Every visit of every stimulus in the order it happened: the route, "
+                                               "returns, and the time between.")
 
         line1 = QFrame(self)
         line1.setObjectName("sectionSeparator")
@@ -57,6 +59,9 @@ class VisitsToolbar(QWidget):
         self.merge_slider, self.merge_label, _ = utils.add_slider_row(
             middle_layout, "Join visits paused up to:", 0, len(self.AVAILABLE_MERGE) - 1,
             self.AVAILABLE_MERGE.index(self.DEFAULT_MERGE), self.update_labels_and_run)
+        self.min_stay_slider, self.min_stay_label, _ = utils.add_slider_row(
+            middle_layout, "Ignore stays shorter than:", 0, len(self.AVAILABLE_MIN_STAY) - 1,
+            self.AVAILABLE_MIN_STAY.index(self.DEFAULT_MIN_STAY), self.update_labels_and_run)
 
         line2 = QFrame(self)
         line2.setObjectName("sectionSeparator")
@@ -107,12 +112,15 @@ class VisitsToolbar(QWidget):
         return {"display": self.display_selector.currentText(),
                 "unit": 'areas' if self.unit_selector.currentIndex() == 1 else 'stimuli',
                 "merge_gap_s": self.AVAILABLE_MERGE[self.merge_slider.value()],
+                "min_stay_s": self.AVAILABLE_MIN_STAY[self.min_stay_slider.value()],
                 "relative": self.relative_checkbox.isChecked(),
                 "show_events": self.events_checkbox.isChecked(),
                 "highlight": self.highlight_checkbox.isChecked()}
 
     def update_labels_and_run(self, *_, run=True):
-        gap = self.get_params()['merge_gap_s']
+        params = self.get_params()
+        gap = params['merge_gap_s']
         self.merge_label.setText("any pause" if gap is None else f"{gap:g} s")
+        self.min_stay_label.setText("nothing" if params['min_stay_s'] == 0 else f"{params['min_stay_s']:g} s")
         if run:
             self.update_callback()

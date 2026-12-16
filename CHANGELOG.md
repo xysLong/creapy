@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.2.3 (2026-12-16)
+
+Revisits
+- New view Revisits: who came back to a stimulus after looking at another one. First stay and returns (one bar per
+  stimulus, fixation time in the first stay and in all returns, how many of those who looked came back), stays per
+  participant (matrix), a returns table per participant and stimulus (stays, returns, fixation time in the first
+  stay and in the returns, how soon and after how many other stimuli the first return came) and a summary per
+  stimulus. Returns to areas ticked in Areas of Interest instead of stimuli, zero rows for non-viewers. A return
+  always has a stay at another stimulus before it; consecutive looks at one stimulus are one stay. Library:
+  `revisit_table`, `revisit_summary`, `show_revisit_bars`, `show_stay_matrix`.
+- Brief glances: Visits and Revisits can ignore stays shorter than a chosen fixation time (`episodes(min_stay_s=)`),
+  so a glance at a neighbouring wall does not end a stay and a brief second glance is not a return.
+- Visits and Revisits in the lab setting: a lab recording whose trial column counts each participant's viewings
+  across all stimuli (EyeLink's TRIAL_INDEX) and shows some stimulus to someone twice has visits to count. The trials
+  are laid end to end in trial order (`trial_order_known`, `clock_kind` 'trials'), so the timeline, episodes, the
+  stimulus sequence and the returns work without a recording clock; the pauses between trials are not counted.
+  Areas inherit that clock (`area_visit_table(visits=...)`). With one viewing per stimulus both views stay greyed
+  out, with the reason on hover.
+- The shipped mobile example has one return (the first participant comes back to the first wall).
+- The stimulus sequence table lists the participants in natural order.
+- The Visits unit "Snapshots" is called "Stimuli", as in the lab setting the stimuli are pictures.
+
+Fixes
+- Import Participant Table no longer fails when the id column is called exactly `participant`.
+- Visits totals and Revisits list no phantom zero rows when a stimulus value differs from its picture's file name.
+- A reopened project keeps the areas of the stimulus it opens on; before, they were listed but ignored until the
+  dataset was rebuilt (projects without a recording clock).
+- Zero rows: when one project holds two datasets whose participant names carry the same condition tokens behind
+  different prefixes (A_c1_..., B_c1_...), each stimulus's non-viewers come from its own dataset's condition, not
+  from every participant with that token.
+
 ## 0.2.2 (2026-11-26)
 
 Zoom

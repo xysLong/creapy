@@ -219,6 +219,26 @@ def test_condition_from_stimulus_names():
     assert grouping_from_participant_names(['M_c1_p001', 'M_c2_p004', 'x']) == {'M_c1_p001': 'c1', 'M_c2_p004': 'c2'}
 
 
+def test_rosters_keep_merged_datasets_apart():
+    from types import SimpleNamespace
+    from creapy.misc.utils import split_by_name_prefix
+    from creapy.io.main import MainWindow
+    two = {'A_c1_p1': 'c1', 'A_c1_p2': 'c1', 'A_c2_p3': 'c2', 'B_c1_p1': 'c1', 'B_c1_p2': 'c1', 'B_c2_p3': 'c2'}
+    assert split_by_name_prefix(two) == {s: s[:4] for s in two}
+    one = {'A_c1_p1': 'c1', 'A_c2_p2': 'c2'}
+    assert split_by_name_prefix(one) == one
+    own = {'P01_c1': 'c1', 'P02_c2': 'c2', 'P03_c1': 'c1'}
+    assert split_by_name_prefix(own) == own
+    assert split_by_name_prefix({**two, 'x': 'c1'}) == {**two, 'x': 'c1'}
+    assert split_by_name_prefix(None) is None
+    viewers = {'a_wall': ['A_c1_p1', 'A_c1_p2'], 'b_wall': ['B_c1_p1']}
+    w = SimpleNamespace(derived_grouping=split_by_name_prefix(two), grouping=None, all_subjects=sorted(two),
+                        mapping={'subj_index_col': 'participant'},
+                        stim_dfs={k: pd.DataFrame({'participant': v}) for k, v in viewers.items()})
+    assert MainWindow.roster_for(w, 'a_wall') == ['A_c1_p1', 'A_c1_p2']
+    assert MainWindow.roster_for(w, 'b_wall') == ['B_c1_p1', 'B_c1_p2']
+
+
 def test_paired_test_survives_missing_values_and_sizes_follow_the_stimulus(tmp_path):
     from creapy.stats import group_comparison
     from creapy.formats.tobii import load_prolab_intervals
@@ -236,3 +256,109 @@ def test_paired_test_survives_missing_values_and_sizes_follow_the_stimulus(tmp_p
     assert sizes == {'w1': {'socket': 100.}, 'w2': {'socket': 900.}}
     from creapy.formats.tobii import aoi_names_by_stimulus
     assert aoi_names_by_stimulus(pd.DataFrame(rows)) == {'w1': {'socket': 'Socket'}, 'w2': {'socket': ''}}
+
+
+def lab_table(plan):
+    """EyeLink-shaped fixation table: TRIAL_INDEX counts each participant's viewings, times from the trial onset (ms)."""
+    ls = []
+    for subj, seq in plan.items():
+        for trial, img in enumerate(seq, start=1):
+            for k in range(3):
+                ls.append({'RECORDING_SESSION_LABEL': subj, 'TRIAL_INDEX': trial, 'image': img,
+                           'CURRENT_FIX_START': 100 + 300 * k, 'CURRENT_FIX_DURATION': 200,
+                           'CURRENT_FIX_X': 20 + 40 * k, 'CURRENT_FIX_Y': 30})
+    mapping = {'subj_index_col': 'RECORDING_SESSION_LABEL', 'stim_col': 'image', 'fix_t_col': 'CURRENT_FIX_START',
+               'fix_dur_col': 'CURRENT_FIX_DURATION', 'fix_x_col': 'CURRENT_FIX_X', 'fix_y_col': 'CURRENT_FIX_Y',
+               'trial_col': 'TRIAL_INDEX', 'pupil_col': None}
+    return pd.DataFrame.from_records(ls), mapping
+
+
+def test_trial_order_gives_a_clock_and_revisits(tmp_path):
+    from creapy.stats.visits import (trial_order_known, clock_kind, revisit_table, revisit_summary, show_revisit_bars,
+                                     show_stay_matrix, area_visit_table)
+    df, mapping = lab_table({'P1': ['A', 'B', 'A', 'C'], 'P2': ['A', 'B', 'C'], 'P10': ['C', 'B']})
+    assert trial_order_known(df, mapping)
+    df_v = visit_table(df, mapping)
+    assert clock_kind(df_v) == 'trials' and has_clock(df_v)
+    p1 = df_v[df_v['participant'] == 'P1']
+    assert list(p1['stimulus']) == ['A', 'B', 'A', 'C'] and list(p1['order']) == [1, 2, 3, 4]
+    assert np.allclose(p1['t_start_s'], [0., 0.8, 1.6, 2.4]) and np.allclose(p1['t_end_s'], [0.8, 1.6, 2.4, 3.2])
+    df_ep = episodes(df_v, merge_gap_s=0.)
+    assert df_ep['revisit'].sum() == 1
+    df_rev = revisit_table(df_ep, roster=['P1', 'P2', 'P3', 'P10'])
+    assert len(df_rev) == 12 and list(df_rev['participant'].unique()) == ['P1', 'P2', 'P3', 'P10']
+    row = df_rev.set_index(['participant', 'stimulus']).loc[('P1', 'A')]
+    assert row['n_stays'] == 2 and row['n_returns'] == 1 and row['returned'] and row['first_stay_no'] == 1
+    assert np.isclose(row['first_stay_s'], 0.6) and np.isclose(row['returns_s'], 0.6) and np.isclose(row['share_in_returns'], 0.5)
+    assert np.isclose(row['return_after_s'], 0.8) and row['n_between'] == 1 and row['n_others_between'] == 1
+    assert np.isclose(row['mean_return_s'], 0.6) and np.isnan(df_rev.set_index(['participant', 'stimulus']).loc[('P2', 'A'), 'mean_return_s'])
+    zero = df_rev.set_index(['participant', 'stimulus']).loc[('P3', 'A')]
+    assert not zero['looked'] and not zero['returned'] and zero['n_stays'] == 0 and np.isnan(zero['share_in_returns'])
+    df_sum = revisit_summary(df_rev).set_index('stimulus')
+    assert df_sum.loc['A', 'n_participants'] == 4 and df_sum.loc['A', 'n_looked'] == 2 and df_sum.loc['A', 'n_returned'] == 1
+    assert np.isclose(df_sum.loc['A', 'share_returned'], 0.5) and np.isclose(df_sum.loc['A', 'return_after_median_s'], 0.8)
+    assert np.isclose(df_sum.loc['A', 'share_of_stays_returns'], 1 / 3) and df_sum.loc['B', 'n_returned'] == 0
+    seq = stimulus_sequence(df_ep)
+    assert list(seq['participant']) == ['P1', 'P2', 'P10'] and seq['sequence'].iloc[0] == 'A > B > A > C'
+    fig, (ax1, ax2) = plt.subplots(1, 2)
+    df_bars = show_revisit_bars(ax1, df_rev, statistic='median')
+    assert np.isclose(df_bars.loc['A', 'first_stay_s'], 0.6) and df_bars.loc['A', 'n_returned'] == 1
+    matrix = show_stay_matrix(ax2, df_rev)
+    assert matrix.loc['P1', 'A'] == 2 and matrix.loc['P3', 'C'] == 0 and list(matrix.index) == ['P1', 'P2', 'P3', 'P10']
+    plt.close(fig)
+    df_iv = df.copy()   # a trial column that restarts per stimulus (Pro Lab intervals) gives no order
+    df_iv['TRIAL_INDEX'] = df_iv.groupby(['RECORDING_SESSION_LABEL', 'image']).cumcount() // 3 + 1
+    assert not trial_order_known(df_iv, mapping) and clock_kind(visit_table(df_iv, mapping)) is None
+    for img in ['A', 'B', 'C']:   # areas inherit the trial clock through the visits table
+        Image.new('RGB', (200, 100), (90, 90, 90)).save(tmp_path / f"{img}.png")
+    fixes = {}
+    for img, df_s in df.groupby('image'):
+        fix, _ = creapy.build_pair(df_s, str(tmp_path / f"{img}.png"), mapping)
+        fix.set_top_down_aoi('left', AOI.rectangle('left', 0, 0, 50, 100).geom)
+        fix.set_top_down_aoi('right', AOI.rectangle('right', 50, 0, 200, 100).geom)
+        fixes[img] = fix
+    df_a = area_visit_table(fixes, visits=df_v)
+    assert clock_kind(df_a) == 'trials'
+    p1_a = df_a[df_a['participant'] == 'P1'].sort_values('t_start_s')
+    assert list(p1_a['stimulus'])[:2] == ['left', 'right'] and np.isclose(p1_a['t_start_s'].iloc[0], 0.)
+    assert np.isclose(p1_a['t_start_s'].iloc[1], 0.3) and list(p1_a['snapshot'])[:2] == ['A', 'A']
+    assert np.isclose(p1_a['t_start_s'].iloc[2], 0.8)                     # first run of trial 2 (B) starts with that visit
+    df_rev_a = revisit_table(episodes(df_a, merge_gap_s=0.))
+    assert df_rev_a.set_index(['participant', 'stimulus']).loc[('P1', 'left'), 'n_stays'] == 4
+
+
+def test_brief_glances_are_ignored_and_circuits_counted():
+    from creapy.stats.visits import revisit_table
+    df_v = pd.DataFrame({'participant': 'P', 'stimulus': ['A', 'B', 'A', 'C', 'B', 'A'], 'trial': [1, 1, 2, 1, 2, 3],
+                         'n_fixations': 3, 'dwell_s': [10., 1., 5., 8., 6., 3.],
+                         't_start_s': [0., 11., 13., 20., 30., 40.], 't_end_s': [10., 12., 18., 28., 36., 43.],
+                         'order': range(1, 7)})
+    df_ep = episodes(df_v, merge_gap_s=2.)
+    assert list(df_ep['stimulus']) == ['A', 'B', 'A', 'C', 'B', 'A'] and df_ep['revisit'].sum() == 3
+    df_ep = episodes(df_v, merge_gap_s=5., min_stay_s=2.)        # the 1 s glance at B goes, the two looks at A join
+    assert list(df_ep['stimulus']) == ['A', 'C', 'B', 'A'] and list(df_ep['n_visits']) == [2, 1, 1, 1]
+    assert np.isclose(df_ep.loc[0, 'dwell_s'], 15.) and df_ep['revisit'].sum() == 1
+    row = revisit_table(df_ep).set_index('stimulus').loc['A']
+    assert row['n_between'] == 2 and row['n_others_between'] == 2 and np.isclose(row['return_after_s'], 22.)
+    assert np.isclose(row['mean_return_s'], 3.) and np.isclose(row['share_in_returns'], 3 / 18)
+    df_ep = episodes(df_v, merge_gap_s=2., min_stay_s=2.)        # pause of 3 s between the looks at A: two stays
+    assert list(df_ep['stimulus']) == ['A', 'A', 'C', 'B', 'A']
+    assert revisit_table(df_ep).set_index('stimulus').loc['A', 'n_others_between'] == 0
+
+
+def test_area_clock_matches_stimulus_values_with_extension_and_text_trials(tmp_path):
+    from creapy.stats.visits import clock_kind, area_visit_table
+    df, mapping = lab_table({'P1': ['A', 'B', 'A', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'A']})
+    df['image'] = df['image'] + '.png'
+    df_v = visit_table(df, mapping)
+    fixes = {}
+    for img in ['A', 'B']:   # datasets keyed by the picture's stem, visits by the column value
+        Image.new('RGB', (200, 100), (90, 90, 90)).save(tmp_path / f"{img}.png")
+        fix, _ = creapy.build_pair(df[df['image'] == img + '.png'], str(tmp_path / f"{img}.png"), mapping)
+        fix.set_top_down_aoi('left', AOI.rectangle('left', 0, 0, 50, 100).geom)
+        fixes[img] = fix
+    df_a = area_visit_table(fixes, visits=df_v)
+    assert clock_kind(df_a) == 'trials' and df_a['t_start_s'].notna().all()
+    assert list(df_a.sort_values('t_start_s')['snapshot']) == ['A', 'B', 'A', 'A']
+    df['TRIAL_INDEX'] = df['TRIAL_INDEX'].astype(str)                      # text trial numbers sort numerically
+    assert list(visit_table(df, mapping)['stimulus'].str[0]) == list('ABACDEFGHIJA')

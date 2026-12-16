@@ -103,3 +103,19 @@ def grouping_from_participant_names(subjects, pattern=CONDITION_TOKEN):
     grouping = {subj: condition_token(subj, pattern) for subj in subjects}
     grouping = {subj: token for subj, token in grouping.items() if token is not None}
     return grouping if len(set(grouping.values())) >= 2 else None
+
+
+def split_by_name_prefix(grouping, pattern=CONDITION_TOKEN):
+    """Conditions split by the participant-name prefix before the token ('A_c1_p01' -> 'A_c1') when it varies."""
+    if not grouping:
+        return grouping
+    prefixes = {}
+    for subj in grouping:
+        m = re.search(pattern, str(subj))
+        prefixes[subj] = str(subj)[:m.start()] if m else None
+    counts = {}
+    for prefix in prefixes.values():
+        counts[prefix] = counts.get(prefix, 0) + 1
+    if None in counts or len(counts) < 2 or min(counts.values()) < 2:
+        return grouping
+    return {subj: f"{prefixes[subj]}{group}" for subj, group in grouping.items()}

@@ -31,6 +31,7 @@ from creapy.io.widgets.toolbars.sac_heatmap import SaccadeHeatmapToolbar
 from creapy.io.widgets.toolbars.rose import RoseToolbar
 from creapy.io.widgets.toolbars.aoi import AOIToolbar
 from creapy.io.widgets.toolbars.visits import VisitsToolbar
+from creapy.io.widgets.toolbars.revisits import RevisitsToolbar
 from creapy.formats import load_prolab_intervals, attach_intervals, aoi_names_by_stimulus, AOI_HIT_COLUMN, AOI_TAG_COLUMN
 from creapy.gaze.fixation import make_label_aois, labels_in_column
 from PySide6.QtWidgets import QInputDialog
@@ -61,7 +62,9 @@ from creapy.io.aoi_metrics_window import AOIMetricsWindow
 from creapy.formats import read_table, detect_format, guess_mapping, load_prolab_export, load_prolab_aoi_metrics_export
 from creapy.formats import FIXATION_FIELDS, SACCADE_FIELDS
 from creapy.formats.tobii import load_prolab_data_export_chunked
-from creapy.misc.utils import find_images, grouping_from_stimulus_names, grouping_from_participant_names
+from creapy.misc.utils import find_images, grouping_from_stimulus_names, grouping_from_participant_names, \
+    split_by_name_prefix
+from creapy.stats.visits import trial_order_known
 from creapy.aoi.aoi import AOI
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,12 +78,12 @@ CHUNKED_IMPORT_BYTES = 1_500_000_000
 class MainWindow(QMainWindow):
     VIEWS = ["Fixation Heatmap", "Fixation Scanpath", "Saccade Scanpath", "Saccade Heatmap",
              "Saccade Directions", "Areas of Interest", "Time Series", "Saccade Similarity", "Scanpath Comparison",
-             "Recurrence", "Statistics", "Visits"]
+             "Recurrence", "Statistics", "Visits", "Revisits"]
     ADVANCED_VIEWS = ["Scanpath Comparison", "Recurrence"]
     MOBILE_VIEWS = ["Fixation Heatmap", "Fixation Scanpath", "Saccade Scanpath", "Saccade Directions",
-                    "Areas of Interest", "Statistics", "Visits"]
-    MOBILE_ONLY_VIEWS = ["Visits"]
-    DATASET_VIEWS = ["Visits"]   # computed over every stimulus at once, not per stimulus
+                    "Areas of Interest", "Statistics", "Visits", "Revisits"]
+    VISIT_VIEWS = ["Visits", "Revisits"]   # need visits to count: mobile recordings, or lab trials that repeat a stimulus
+    DATASET_VIEWS = ["Visits", "Revisits"]   # computed over every stimulus at once, not per stimulus
     SETTINGS = {'lab': "Lab / screen (fixed presentation)", 'mobile': "Mobile, mapped onto snapshots"}
 
     def __init__(self, synchronous=None):
@@ -98,6 +101,8 @@ class MainWindow(QMainWindow):
         self.project_path = None
         self.save_dir = None  # export folder chosen for the current dataset; see start_dir()
         self.setting = 'lab'  # 'lab' or 'mobile', see SETTINGS / MOBILE_VIEWS
+        self.trial_clock = False   # the trial column orders each participant's viewings across stimuli (see setup_workspace)
+        self.repeats = False   # some participant viewed one stimulus in two or more trials
         self.min_fix_dur_ms = 0   # fixations shorter than this are dropped before anything is computed
         self.intervals_path = None   # AOI-based export that gave the recording clock (t_abs), see attach_intervals_file
         self.df_events = None
@@ -297,9 +302,9 @@ class MainWindow(QMainWindow):
             available = self.view_available(name)
             item.setFlags(item.flags() | Qt.ItemIsEnabled if available else item.flags() & ~Qt.ItemIsEnabled)
             summary = glossary.VIEW_SUMMARY[name]
-            if not available and name in self.MOBILE_ONLY_VIEWS:
-                summary = f"<b>Not available in the lab setting.</b> {glossary.LAB_UNAVAILABLE[name]}<br><br>" \
-                          f"<i>Mobile recordings: {summary}</i>"
+            if not available and name in self.VISIT_VIEWS:
+                summary = f"<b>Not available for this recording.</b> {glossary.LAB_UNAVAILABLE[name]}<br><br>" \
+                          f"<i>Mobile recordings and lab trials that repeat a stimulus: {summary}</i>"
             elif not available:
                 summary = f"<b>Not available for mobile eye tracking on snapshots.</b> " \
                           f"{glossary.MOBILE_UNAVAILABLE[name]}<br><br>" \
@@ -311,8 +316,8 @@ class MainWindow(QMainWindow):
             self.left_toolbar.setCurrentRow(0)
 
     def view_available(self, name):
-        if name in self.MOBILE_ONLY_VIEWS:
-            return self.setting == 'mobile'
+        if name in self.VISIT_VIEWS:
+            return self.setting == 'mobile' or self.repeats
         return self.setting != 'mobile' or name in self.MOBILE_VIEWS
 
     def set_setting(self, setting, render=True):
@@ -975,7 +980,7 @@ class MainWindow(QMainWindow):
                 self, "Recording Clock Added",
                 f"{n_clock:,} of {n_rows:,} fixations now sit on the recording clock"
                 + (f"; {df_events['event'].nunique()} kinds of logged events found" if len(df_events) else "")
-                + ".\n\nThe view 'Visits' shows the visits in order; the AOI tables know the areas' sizes.")
+                + ".\n\nThe views 'Visits' and 'Revisits' show the visits in order; the AOI tables know the areas' sizes.")
         if self.current_path is not None:
             self.on_stimulus_selected(self.current_path)
         return True
@@ -1005,7 +1010,7 @@ class MainWindow(QMainWindow):
         by_str = {str(s): s for s in self.all_subjects}
         df_attr = df_attr[df_attr['participant'].isin(by_str)]
         df_attr['participant'] = df_attr['participant'].map(by_str)
-        self.attributes = df_attr.drop(columns=[id_col]).set_index('participant')
+        self.attributes = df_attr.drop(columns=[id_col] if id_col != 'participant' else []).set_index('participant')
         self.attributes_path, self.attributes_id_col = path, str(id_col)
         self.log.log('attributes_imported', source=os.path.basename(path), id_col=str(id_col), n_matched=matched,
                      n_columns=int(len(self.attributes.columns)))
@@ -1101,9 +1106,10 @@ class MainWindow(QMainWindow):
         names = list(self.aois.setdefault(self.current_path, {}).keys())
         self.aoi_toolbar.set_aois(names, active=self.active_aoi_names(self.current_path))
         self.stats_toolbar.set_areas_available(bool(self.active_aoi_names(self.current_path)) or self.any_aois())
-        self.visits_toolbar.set_areas_available(self.any_aois(), "No area is ticked on any stimulus: draw areas in the "
-                                                                 "view Areas of Interest or add the areas of the export "
-                                                                 "there (tick 'On every stimulus').")
+        for toolbar in (self.visits_toolbar, self.revisits_toolbar):
+            toolbar.set_areas_available(self.any_aois(), "No area is ticked on any stimulus: draw areas in the view "
+                                                         "Areas of Interest or add the areas of the export there (tick "
+                                                         "'On every stimulus').")
 
     def on_aoi_ticked(self, *_):
         if self.current_path is None:
@@ -1115,7 +1121,7 @@ class MainWindow(QMainWindow):
         self.aoi_toolbar.update_display_availability()
         self.log.log('aoi_ticked', active=sorted(active), inactive=sorted(names - active))
         self.refresh_aoi_controls()
-        if self.current_view_name() in ('Areas of Interest', 'Statistics', 'Visits'):
+        if self.current_view_name() in ('Areas of Interest', 'Statistics', 'Visits', 'Revisits'):
             self.schedule_current_view(delay=150)
 
     def stimulus_name(self, path):
@@ -1144,15 +1150,18 @@ class MainWindow(QMainWindow):
         return datasets
 
     def clock_available(self):
-        return any('t_abs' in df.columns and df['t_abs'].notna().any() for df in self.stim_dfs.values())
+        return self.trial_clock or any('t_abs' in df.columns and df['t_abs'].notna().any() for df in self.stim_dfs.values())
 
     def refresh_clock_controls(self):
         if hasattr(self, 'visits_toolbar'):
-            self.visits_toolbar.set_clock_available(
-                self.clock_available(), "Needs the recording clock: the event-based export restarts its times with "
-                                        "every visit, so the order of visits across snapshots is unknown. Analysis > "
-                                        "Add Recording Clock loads the AOI-based metrics export of the same Pro Lab "
-                                        "project, which states when every visit started.")
+            if self.setting == 'mobile':
+                reason = ("Needs the recording clock: the event-based export restarts its times with every visit, so "
+                          "the order of visits across snapshots is unknown. Analysis > Add Recording Clock loads the "
+                          "AOI-based metrics export of the same Pro Lab project, which states when every visit started.")
+            else:
+                reason = ("Needs the order of the viewings: a trial column that counts each participant's viewings "
+                          "across all stimuli (like EyeLink's TRIAL_INDEX), or the recording clock.")
+            self.visits_toolbar.set_clock_available(self.clock_available(), reason)
 
     def label_column_available(self):
         return any(AOI_HIT_COLUMN in df.columns and df[AOI_HIT_COLUMN].notna().any() for df in self.stim_dfs.values())
@@ -1452,7 +1461,8 @@ class MainWindow(QMainWindow):
             stim_path, aois = entry
             resolved_path = project_io.relocate(stim_path, project_dir)
             if resolved_path in self.stim_dfs:
-                self.aois[resolved_path] = aois
+                self.aois.setdefault(resolved_path, {}).clear()   # the first base dataset already holds this dict
+                self.aois[resolved_path].update(aois)
         self.aoi_inactive = {project_io.relocate(k, project_dir) or k: set(v) for k, v in (state.get('aoi_inactive') or {}).items()}
         self.refresh_aoi_controls()
         if state.get('aoi_reference'):
@@ -1571,8 +1581,13 @@ class MainWindow(QMainWindow):
         self.attributes_id_col = None
         self.all_subjects = creapy.natural_sorted(
             pd.concat([df[mapping['subj_index_col']] for df in stim_2_df.values()]).dropna().unique())
-        self.derived_grouping = grouping_from_stimulus_names(self.stimulus_names_per_participant()) \
-            or grouping_from_participant_names(self.all_subjects)   # condition read off the names, for the rosters
+        df_all = pd.concat(stim_2_df.values(), ignore_index=True)
+        self.trial_clock = trial_order_known(df_all, mapping)
+        self.repeats = self.trial_clock and bool((df_all.groupby([mapping['subj_index_col'], mapping['stim_col']])
+                                                  [mapping['trial_col']].nunique() > 1).any())
+        self.derived_grouping = split_by_name_prefix(
+            grouping_from_stimulus_names(self.stimulus_names_per_participant())
+            or grouping_from_participant_names(self.all_subjects))   # condition read off the names, for the rosters
         self.init_main_layout()
         self.setWindowTitle(f"creapy.io - {source_name}" if source_name else "creapy.io")
         self.update_status_dataset()
@@ -1609,11 +1624,12 @@ class MainWindow(QMainWindow):
         self.recurrence_toolbar = RecurrenceToolbar(self.debounced("Recurrence"))
         self.stats_toolbar = StatisticsToolbar(self.debounced("Statistics"))
         self.visits_toolbar = VisitsToolbar(self.debounced("Visits"))
+        self.revisits_toolbar = RevisitsToolbar(self.debounced("Revisits"))
 
         self.view_toolbars = [self.fix_heatmap_toolbar, self.fix_scanpath_toolbar, self.sac_scanpath_toolbar,
                               self.sac_heatmap_toolbar, self.rose_toolbar, self.aoi_toolbar,
                               self.time_series_toolbar, self.similarity_toolbar, self.scanpath_compare_toolbar,
-                              self.recurrence_toolbar, self.stats_toolbar, self.visits_toolbar]
+                              self.recurrence_toolbar, self.stats_toolbar, self.visits_toolbar, self.revisits_toolbar]
         self.view_runs = [self.make_runner(name) for name in self.VIEWS]
         for name, toolbar in zip(self.VIEWS, self.view_toolbars):
             toolbar.setObjectName("heatmapToolbar")
@@ -2057,6 +2073,7 @@ class MainWindow(QMainWindow):
             for p in self.stim_dfs:
                 roster_of[self.stimulus_name(p)] = roster_of[str(self.stim_values.get(p, p))] = self.roster_for(p)
             ctx['roster_of'] = roster_of
+            ctx['roster_by_value'] = {str(self.stim_values.get(p, p)): self.roster_for(p) for p in self.stim_dfs}
         ctx.update({'names': self.active_aoi_names(path), 'reference': self.aoi_toolbar.get_params()['reference'],
                     'names_of': {self.stimulus_name(p): self.active_aoi_names(p) for p in self.stim_dfs},
                     'all_datasets': self.all_datasets, 'subjects': participants})
@@ -2310,6 +2327,9 @@ class MainWindow(QMainWindow):
 
     def run_visits(self):
         self.run_view("Visits")
+
+    def run_revisits(self):
+        self.run_view("Revisits")
 
 
     def choose_compare(self):
@@ -2749,7 +2769,7 @@ class MainWindow(QMainWindow):
         if df is None:
             QMessageBox.information(self, "No Table",
                                     "This view has no table to export. Tables exist in Statistics, Areas of "
-                                    "Interest, Visits, Recurrence, the similarity matrices and the periodogram.")
+                                    "Interest, Visits, Revisits, Recurrence, the similarity matrices and the periodogram.")
             return
         stim_name = os.path.splitext(os.path.basename(self.current_path))[0]
         view_name = self.left_toolbar.currentItem().text().lower().replace(' ', '_')

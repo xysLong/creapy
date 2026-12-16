@@ -126,17 +126,21 @@ def make_example(folder):
 def make_mobile_example(folder):
     """Write a small mobile example into `folder`: a Pro Lab style event-based export with decimal commas, the matching
     AOI-based export (interval times and area sizes; the area plinth1 is listed there but never fixated) and four grey
-    snapshots. Returns (events_path, aois_path)."""
+    snapshots. The first participant returns to the first wall after the second one (a second interval). Returns
+    (events_path, aois_path)."""
     ls, ls_aoi = [], []
     for cond, participant in [('c1', 'M_c1_p01'), ('c1', 'M_c1_p02'), ('c2', 'M_c2_p03')]:
-        for w, media in enumerate([f'{cond}_r1_w1', f'{cond}_r1_w2'], start=1):
+        visits = [(1, f'{cond}_r1_w1', 1), (2, f'{cond}_r1_w2', 1)]
+        if participant == 'M_c1_p01':
+            visits.append((3, f'{cond}_r1_w1', 2))
+        for w, media, interval in visits:
             start = 100_000 * w + 1000 * int(participant[-1])
             t = 0
             for k, (aoi, tag) in enumerate([('work1', 'Painting'), ('labelwork1', 'Label'),
                                             ('work1,labelwork1', 'Painting,Label'), (None, None),
                                             ('roomtext1', 'Roomtext')]):
                 ls.append({'Recording': participant, 'Participant': participant, 'Condition': cond, 'TOI': media,
-                           'Interval': 1, 'Media': media, 'Ungrouped': tag, 'Event_type': 'Fixation',
+                           'Interval': interval, 'Media': media, 'Ungrouped': tag, 'Event_type': 'Fixation',
                            'Validity': 'Whole', 'EventIndex': k + 1, 'Start': t, 'Stop': t + 200, 'Duration': 200,
                            'AOI': aoi, 'Hit_proportion': 1.0, 'FixationPointX': 0.1 + 0.15 * k,
                            'FixationPointY': 0.4, 'Average_pupil_diameter': 3.2})
@@ -144,8 +148,8 @@ def make_mobile_example(folder):
             for aoi, size in [('work1', 1_200_000), ('labelwork1', 20_000), ('roomtext1', 150_000),
                               ('plinth1', 60_000)]:
                 ls_aoi.append({'Recording': participant, 'Participant': participant, 'Condition': cond, 'TOI': media,
-                               'Interval': 1, 'Media': media, 'AOI': aoi, 'AOI_size': size, 'Ungrouped': 'Painting',
-                               'Duration_of_interval': 1200, 'Start_of_interval': start,
+                               'Interval': interval, 'Media': media, 'AOI': aoi, 'AOI_size': size,
+                               'Ungrouped': 'Painting', 'Duration_of_interval': 1200, 'Start_of_interval': start,
                                'Total_duration_of_fixations': 400, 'Number_of_fixations': 2})
     events = os.path.join(folder, "Room 1 Metrics_Event-based.tsv")
     aois = os.path.join(folder, "Room 1 Metrics_AOI-based.tsv")

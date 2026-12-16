@@ -15,7 +15,7 @@ MODULES = [
     ('creapy.aoi.aoi', "AOI geometry (rectangles, polygons, JSON records)"),
     ('creapy.aoi.sequence', "AOI sequences: scarf plot, transition matrix, first-fixation order"),
     ('creapy.stats.descriptives', "per-participant table, coefficient K, group comparison, group boxplot"),
-    ('creapy.stats.visits', "visits of snapshots or areas in mobile recordings: tables, episodes, totals, session summary, timeline"),
+    ('creapy.stats.visits', "visits of snapshots, pictures or areas: tables, episodes, totals, session summary, timeline, returns"),
     ('creapy.stats.timeseries', "smoothed curves of a measure over viewing time, per group"),
     ('creapy.stats.recurrence', "recurrence plots and RQA (Anderson et al. 2013), cross-recurrence"),
     ('creapy.stats.spectrum', "Lomb–Scargle periodograms and Morlet scalograms"),
@@ -106,6 +106,7 @@ print(mm.score_overview(grouping)); mm.permutation_test(grouping)
 | Recurrence | `creapy.show_recurrence_plot`, `creapy.participant_rqa`, `creapy.cross_recurrence_table`, `creapy.show_group_boxplot` |
 | Statistics | `creapy.participant_table`, `creapy.group_comparison`, `fix.aoi_metrics()`, `creapy.show_group_boxplot` |
 | Visits | `creapy.stats.visits.visit_table`, `episodes`, `stimulus_totals`, `session_summary`, `stimulus_sequence`, `show_visit_timeline`; areas: `area_visit_table` |
+| Revisits | `creapy.revisit_table(episodes)`, `revisit_summary`, `show_revisit_bars`, `show_stay_matrix` |
 | Show bar (participant / group / time window) | `fix.subset(subjects=..., t_range=...)`, same for `sac` |
 | Compare Side by Side / Export for All Stimuli | a `for` loop over `datasets.items()` and `plt.subplots(...)` |
 | Import dialog | `creapy.load_fixations(path, mapping)`, `creapy.load_saccades`, `creapy.guess_mapping`, the Tobii loaders |

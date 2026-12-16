@@ -7,4 +7,6 @@ from creapy.stats.spectrum import (lomb_scargle, default_frequencies, participan
 from creapy.stats.timeseries import (MEASURES, value_series, smoothed_curve, show_smoothed_curve, show_measure_curve,
                                      split_by_group)
 from creapy.stats.visits import (visit_table, episodes, stimulus_totals, stimulus_sequence, session_summary,
-                                 show_visit_timeline, has_clock, area_visit_table, aoi_totals_over_stimuli, unit_summary)
+                                 show_visit_timeline, has_clock, area_visit_table, aoi_totals_over_stimuli, unit_summary,
+                                 clock_kind, trial_order_known, revisit_table, revisit_summary, show_revisit_bars,
+                                 show_stay_matrix)

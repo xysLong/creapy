@@ -10,12 +10,19 @@ VIEW_SUMMARY = {
     "Scanpath Comparison": "Classic scanpath comparison for every pair: MultiMatch, ScanMatch, cross-recurrence.",
     "Recurrence": "How often a viewer returns to the same spots, and in what pattern (RQA).",
     "Statistics": "One row per participant: counts, means, coefficient K; group tests; AOI metrics.",
-    "Visits": "Mobile eye tracking: every visit of every snapshot on the recording clock, returns, time between.",
+    "Visits": "Every visit of every snapshot or picture in the order it happened, returns, time between.",
+    "Revisits": "Who came back to a stimulus after looking at another, how often, how soon, first stay against returns.",
 }
 
 LAB_UNAVAILABLE = {
-    "Visits": "In a lab recording every participant sees every stimulus once, for a set time, in a known order: "
-              "there are no visits to count. Switch to the mobile setting for recordings mapped onto snapshots.",
+    "Visits": "In the lab setting it needs repeated viewings: a trial column that counts each participant's "
+              "viewings across all stimuli (like EyeLink's TRIAL_INDEX) with some stimulus shown to someone twice. "
+              "Here every participant saw every stimulus once, so there are no visits to count. Mobile recordings "
+              "mapped onto snapshots have them always (Analysis > Recording Setting).",
+    "Revisits": "In the lab setting it needs repeated viewings: a trial column that counts each participant's "
+                "viewings across all stimuli (like EyeLink's TRIAL_INDEX) with some stimulus shown to someone twice. "
+                "Here every participant saw every stimulus once, so nobody could come back. Mobile recordings "
+                "mapped onto snapshots have returns always (Analysis > Recording Setting).",
 }
 
 
@@ -211,10 +218,27 @@ TOOLTIPS = {
                             "dwelling in one cluster. CORM: whether returns happen soon after (small) or long after "
                             "(large) the first visit.",
     },
+    'revisits': {
+        'unit_selector': "What a return goes back to. Stimuli: the snapshots or pictures. Areas: the areas ticked in "
+                         "the view Areas of Interest, on any stimulus; a return is then a return to that painting or "
+                         "label after fixations inside another ticked area.",
+        'display_selector': "First stay and returns: one bar per stimulus, the fixation time of the first stay and "
+                            "of all returns side by side, with how many of those who looked came back. Stays per "
+                            "participant: a matrix of how many stays each participant had at each stimulus. Returns: "
+                            "one row per participant and stimulus with the first stay, the returns, how soon and "
+                            "after how many other stimuli the first return came. Summary per stimulus: the same over "
+                            "everyone, one row per stimulus. A return always has a stay at another stimulus before "
+                            "it; looks at one stimulus with nothing else in between are one stay.",
+        'min_stay_slider': "A stay with less fixation time than this is a brief glance and is left out, so a glance "
+                           "at a neighbouring wall does not turn the next look at the same stimulus into a return, and "
+                           "a brief second glance is not a return either. 'nothing' keeps every stay.",
+        'median_checkbox': "Draws the bars from the median instead of the mean over the participants who looked.",
+    },
     'visits': {
-        'unit_selector': "What counts as a visit. Snapshots: every interval of the export on a snapshot. Areas: every "
-                         "run of consecutive fixations inside an area ticked in the view Areas of Interest, on any "
-                         "snapshot; the tables then speak of areas (paintings, labels) instead of walls.",
+        'unit_selector': "What counts as a visit. Stimuli: every interval of the export on a snapshot, or every trial "
+                         "of a picture in the lab. Areas: every run of consecutive fixations inside an area ticked in "
+                         "the view Areas of Interest, on any stimulus; the tables then speak of areas (paintings, "
+                         "labels) instead of walls.",
         'display_selector': "Timeline: one row per participant, every visit a bar coloured by stimulus. Visits: one "
                             "row per visit. Episodes: visits of the same stimulus joined into stays, with returns "
                             "marked. Totals per stimulus: one row per participant and stimulus, zeros for those "
@@ -225,6 +249,8 @@ TOOLTIPS = {
         'merge_slider': "Two visits of the same stimulus with nothing else looked at in between count as one "
                         "episode when the pause between them is at most this long. 'any pause' joins them always; "
                         "0 keeps every visit of the export as its own episode.",
+        'min_stay_slider': "An episode with less fixation time than this is a brief glance and is left out of the "
+                           "episodes, the sequence and the returns; 'nothing' keeps every episode.",
         'relative_checkbox': "Starts every row at that participant's first mapped fixation, so the rows can be "
                              "compared; off uses the recording clock.",
         'events_checkbox': "Draws the events logged in the recording software (where the export carries them) as "
@@ -416,6 +442,32 @@ visitors who looked, the median dwell and how often it was the longest-looked.</
 <p><b>Caveats.</b> Only what was mapped onto a snapshot is visible: the span includes walking and talking, the
 mapped time only looking at the snapshots, and a fixation that fell on two overlapping snapshots counts for both.
 Treat room times as the span of the mapped visits, not as the time in the room.</p>
+<p><b>In the lab.</b> A lab recording has visits when participants could move back and forth between the pictures
+(one EyeLink trial per viewing, TRIAL_INDEX counting them in order). The trials are then laid end to end: the
+timeline shows viewing time, not the clock, because the pauses between the trials were not recorded, and
+consecutive trials of one picture always form one stay.</p>
+""",
+    "Revisits": """
+<h3>Revisits</h3>
+<p><b>What it shows.</b> Who came back. A <i>stay</i> is everything a participant looked at a stimulus before
+looking at another one (consecutive visits of it joined, whatever the pause between them); a <i>return</i> is a
+stay at a stimulus the participant had already stayed at, after a stay somewhere else. Walking away and coming
+back without looking at anything else in between is not a return. A brief glance is neither: <i>ignore stays shorter than</i> drops stays with less
+fixation time than the chosen seconds, so a glance at the next wall does not end a stay, and a brief second glance
+is not a return. <i>First stay and returns</i> draws, per stimulus, the fixation time of the first
+stay and of all returns as one bar, with how many of those who looked came back at all. <i>Stays per
+participant</i> is a matrix: how many stays each participant had at each stimulus, 0 where they never looked. The
+<i>returns table</i> has one row per participant and stimulus: the number of stays and returns, the fixation time
+of the first stay and of the returns, the share of the time spent in returns, how soon the first return came and
+how many stays and distinct other stimuli lay in between (a circuit through the room before coming back). The <i>summary</i> gives the same per stimulus over everyone.</p>
+<p><b>How to read it.</b> A painting that many come back to, or that gets much of its time in returns, holds
+attention differently from one looked at once and left. Compare the first stay with the returns: a short first
+stay and long returns tell another story than a long first stay and brief glances back. <i>Count returns to
+areas</i> replaces the stimuli by the areas ticked in Areas of Interest: a return is then a return to that painting
+or label after fixations inside another ticked area, wherever it hangs.</p>
+<p><b>Caveats.</b> Mobile recordings need the recording clock (Analysis &gt; Add Recording Clock); lab recordings
+need trials that repeat a stimulus, laid end to end without the pauses between them. Zero rows (Analysis &gt; Keep
+Non-Viewers as Zero Rows) decide whether the people who never looked at a stimulus count in its denominators.</p>
 """,
     "Statistics": """
 <h3>Statistics</h3>
@@ -526,6 +578,15 @@ def figure_caption(view, params):
         if params.get('display') == "Timeline":
             return ("One row per participant, one bar per visit of a snapshot, coloured by stimulus"
                     + ("; ticks = logged events." if params.get('show_events') else "."))
+        return None
+    if view == "Revisits":
+        display = params.get('display')
+        if display == "First stay and returns":
+            return (f"One bar per stimulus: fixation time in the first stay (left) and in all returns (right), "
+                    f"{params.get('statistic', 'mean')} over the participants who looked; label = how many of them "
+                    "came back.")
+        if display == "Stays per participant (matrix)":
+            return "Rows = participants, columns = stimuli, cell = number of stays (0 = never looked)."
         return None
     if view == "Areas of Interest":
         display = params.get('display')

@@ -1,65 +1,100 @@
+import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 from matplotlib.collections import PolyCollection
-from creapy.misc.utils import natural_sorted
+from creapy.misc.utils import natural_sorted, seconds_from_table_time
 
 
 def visit_table(df, mapping):
-    """One row per participant, stimulus and visit (trial): fixations, dwell_s and, with t_abs, start and end (s) on the recording clock.
+    """One row per participant, stimulus and visit (trial): fixations, dwell_s and, with a clock, start and end (s).
 
-    `df` is the whole fixation table of a mobile recording (all stimuli), `mapping` its column mapping. Without a
-    trial column every participant has one visit per stimulus. t_start_s / t_end_s are NaN unless the table carries
-    t_abs (see creapy.formats.tobii.attach_intervals); order is the rank of the visit in the participant's
-    recording and needs t_abs too."""
+    `df` is the whole fixation table of a recording (all stimuli), `mapping` its column mapping. Without a trial
+    column every participant has one visit per stimulus. t_start_s / t_end_s sit on the recording clock when the
+    table carries t_abs (see creapy.formats.tobii.attach_intervals). Without t_abs, a trial column that numbers each
+    participant's viewings across all stimuli (EyeLink's TRIAL_INDEX; see trial_order_known) gives the order instead:
+    the visits are laid end to end in trial order, each as long as its fixations span, so the pauses between them
+    are not counted (clock_kind 'trials'). Otherwise the times are NaN. order is the rank of the visit in the
+    participant's recording."""
     subj_col, stim_col = mapping['subj_index_col'], mapping['stim_col']
     trial_col = mapping.get('trial_col')
+    t_col = mapping.get('fix_t_col')
     df_ = pd.DataFrame({'participant': df[subj_col].to_numpy(), 'stimulus': df[stim_col].astype(str).to_numpy(),
                         'trial': df[trial_col].to_numpy() if trial_col and trial_col in df.columns else 1,
                         'dur': pd.to_numeric(df[mapping['fix_dur_col']], errors='coerce').to_numpy(),
-                        't_abs': pd.to_numeric(df['t_abs'], errors='coerce').to_numpy() if 't_abs' in df.columns else np.nan})
+                        't_abs': pd.to_numeric(df['t_abs'], errors='coerce').to_numpy() if 't_abs' in df.columns else np.nan,
+                        't': pd.to_numeric(df[t_col], errors='coerce').to_numpy(dtype=float) if t_col and t_col in df.columns else np.nan})
     to_s = 1000. if np.nanmedian(df_['dur']) > 5 else 1.
+    if df_['t'].notna().any():
+        unit = mapping.get('time_unit')
+        df_['t'] = df_['t'] / {'s': 1., 'ms': 1e3, 'us': 1e6}[unit] if unit in ('s', 'ms', 'us') else seconds_from_table_time(df_['t'])[0]
     df_['end'] = df_['t_abs'] + df_['dur']
+    df_['t_last'] = df_['t'] + df_['dur'] / to_s
     grouped = df_.groupby(['participant', 'stimulus', 'trial'], sort=False)
     df_visits = grouped.agg(n_fixations=('dur', 'size'), dwell=('dur', 'sum'), t_start=('t_abs', 'min'),
-                            t_end=('end', 'max')).reset_index()
+                            t_end=('end', 'max'), t_first=('t', 'min'), t_last=('t_last', 'max')).reset_index()
     df_visits['dwell_s'] = df_visits['dwell'] / to_s
     df_visits['t_start_s'] = df_visits['t_start'] / 1000.
     df_visits['t_end_s'] = df_visits['t_end'] / 1000.
-    df_visits = df_visits.drop(columns=['dwell', 't_start', 't_end'])
+    clock = 'recording' if df_visits['t_start_s'].notna().any() else None
+    if clock is None and trial_col and trial_col in df.columns and trial_order_known(df, mapping):
+        df_visits = df_visits.iloc[np.lexsort((pd.to_numeric(df_visits['trial']).to_numpy(), df_visits['participant'].to_numpy()))]
+        span = (df_visits['t_last'] - df_visits['t_first']).fillna(0.).clip(lower=0.)
+        df_visits['t_end_s'] = span.groupby(df_visits['participant']).cumsum()
+        df_visits['t_start_s'] = df_visits['t_end_s'] - span
+        clock = 'trials'
+    df_visits = df_visits.drop(columns=['dwell', 't_start', 't_end', 't_first', 't_last'])
     df_visits['order'] = df_visits.groupby('participant')['t_start_s'].rank(method='first')
     df_visits = df_visits.sort_values(['participant', 't_start_s', 'stimulus', 'trial'], na_position='last')
-    return df_visits.reset_index(drop=True)
+    df_visits = df_visits.reset_index(drop=True)
+    df_visits.attrs['clock'] = clock
+    return df_visits
+
+
+def trial_order_known(df, mapping):
+    """True when the trial column counts each participant's viewings across all stimuli, so trial order = visit order.
+
+    EyeLink reports number the trials of a session (TRIAL_INDEX 1, 2, 3 ... whatever the picture); a Pro Lab
+    event export restarts its Interval with every snapshot, so there the same number names visits of different
+    stimuli and the order across stimuli stays unknown."""
+    trial_col = mapping.get('trial_col')
+    if not trial_col or trial_col not in df.columns:
+        return False
+    trial = pd.to_numeric(df[trial_col], errors='coerce')
+    if trial.isna().any():
+        return False
+    per_trial = df.groupby([df[mapping['subj_index_col']].to_numpy(), trial.to_numpy()])[mapping['stim_col']].nunique()
+    return bool((per_trial == 1).all())
 
 
 def has_clock(df_visits):
-    """True when the visits carry start times on the recording clock (t_abs was attached)."""
+    """True when the visits carry start times (recording clock, or trials laid end to end; see clock_kind)."""
     return 't_start_s' in df_visits.columns and df_visits['t_start_s'].notna().any()
 
 
-def episodes(df_visits, merge_gap_s=0.):
+def clock_kind(df_visits):
+    """'recording' (t_abs from the AOI-based export), 'trials' (visits laid end to end in trial order) or None."""
+    if not has_clock(df_visits):
+        return None
+    return df_visits.attrs.get('clock') or 'recording'
+
+
+def episodes(df_visits, merge_gap_s=0., min_stay_s=0.):
     """Visits in recording order, merged into episodes: one episode = one stay at a stimulus.
 
     Two visits of the same stimulus join one episode when no other stimulus was looked at in between and the pause
-    between them is at most merge_gap_s (None: whatever the pause). episode_no counts a participant's episodes,
-    episode_of_stimulus the episodes at that stimulus (2 = first return), revisit = episode_of_stimulus > 1. Needs
-    the recording clock."""
+    between them is at most merge_gap_s (None: whatever the pause). Episodes shorter than min_stay_s (fixation
+    time) are brief glances: they are dropped and the joining is done again without them, so a glance at a
+    neighbouring wall does not turn the next look at the same stimulus into a return. episode_no counts a
+    participant's episodes, episode_of_stimulus the episodes at that stimulus (2 = first return), revisit =
+    episode_of_stimulus > 1. Needs a clock (see has_clock)."""
     assert has_clock(df_visits), "episodes need the recording clock (t_start_s): attach the interval times first"
     ls = []
     for subj, df_ in df_visits.dropna(subset=['t_start_s']).sort_values('t_start_s').groupby('participant', sort=False):
-        stim = df_['stimulus'].to_numpy()
-        start = df_['t_start_s'].to_numpy(dtype=float)
-        end = df_['t_end_s'].to_numpy(dtype=float)
-        new = np.ones(len(df_), dtype=bool)
-        for i in range(1, len(df_)):
-            same = stim[i] == stim[i - 1]
-            new[i] = not (same and (merge_gap_s is None or start[i] - end[i - 1] <= merge_gap_s))
-        ep_id = np.cumsum(new)
-        df_ep = df_.assign(ep=ep_id).groupby('ep', sort=False).agg(
-            participant=('participant', 'first'), stimulus=('stimulus', 'first'), n_visits=('trial', 'size'),
-            n_fixations=('n_fixations', 'sum'), dwell_s=('dwell_s', 'sum'),
-            t_start_s=('t_start_s', 'min'), t_end_s=('t_end_s', 'max')).reset_index(drop=True)
+        df_ep = _join_stays(df_, merge_gap_s)
+        if min_stay_s and (df_ep['dwell_s'] < min_stay_s).any():
+            df_ep = _join_stays(df_ep[df_ep['dwell_s'] >= min_stay_s].assign(trial=1), merge_gap_s)
         df_ep['episode_no'] = np.arange(1, len(df_ep) + 1)
         df_ep['episode_of_stimulus'] = df_ep.groupby('stimulus').cumcount() + 1
         ls.append(df_ep)
@@ -69,6 +104,21 @@ def episodes(df_visits, merge_gap_s=0.):
     df_episodes = pd.concat(ls, ignore_index=True)
     df_episodes['revisit'] = df_episodes['episode_of_stimulus'] > 1
     return df_episodes
+
+
+def _join_stays(df_, merge_gap_s):
+    stim = df_['stimulus'].to_numpy()
+    start = df_['t_start_s'].to_numpy(dtype=float)
+    end = df_['t_end_s'].to_numpy(dtype=float)
+    new = np.ones(len(df_), dtype=bool)
+    for i in range(1, len(df_)):
+        same = stim[i] == stim[i - 1]
+        new[i] = not (same and (merge_gap_s is None or start[i] - end[i - 1] <= merge_gap_s))
+    n_visits = df_['n_visits'] if 'n_visits' in df_.columns else pd.Series(1, index=df_.index)
+    return df_.assign(ep=np.cumsum(new), n_visits=n_visits).groupby('ep', sort=False).agg(
+        participant=('participant', 'first'), stimulus=('stimulus', 'first'), n_visits=('n_visits', 'sum'),
+        n_fixations=('n_fixations', 'sum'), dwell_s=('dwell_s', 'sum'),
+        t_start_s=('t_start_s', 'min'), t_end_s=('t_end_s', 'max')).reset_index(drop=True)
 
 
 def stimulus_totals(df_visits, roster=None, df_episodes=None):
@@ -111,15 +161,21 @@ def stimulus_totals(df_visits, roster=None, df_episodes=None):
     return df_tot.reset_index(drop=True)
 
 
-def area_visit_table(fixes, names=None):
+def area_visit_table(fixes, names=None, visits=None):
     """Visits of areas instead of snapshots: one row per participant, area and run of consecutive fixations inside.
 
     `fixes` maps stimulus -> FixationData (every snapshot of the room); `names` restricts the areas, as one list for
-    all stimuli or a dict stimulus -> list (default: every area of every dataset). The table has the columns of visit_table() with the area as `stimulus` and the run as
-    `trial`, so episodes(), stimulus_totals(), stimulus_sequence() and session_summary() work on areas too. Start and
-    end times come from t_abs where the datasets carry it (see attach_intervals), else NaN. A fixation inside two
-    overlapping areas counts for both."""
+    all stimuli or a dict stimulus -> list (default: every area of every dataset). The table has the columns of
+    visit_table() with the area as `stimulus` and the run as `trial`, so episodes(), stimulus_totals(),
+    stimulus_sequence() and session_summary() work on areas too. Start and end times come from t_abs where the
+    datasets carry it (see attach_intervals); else from `visits`, the visit_table() of the same recording when its
+    visits are laid end to end in trial order (clock_kind 'trials': a run then starts where its visit starts plus
+    the time since the visit's first fixation); else NaN. A fixation inside two overlapping areas counts for both."""
     ls = []
+    offsets = None
+    if visits is not None and clock_kind(visits) == 'trials':
+        offsets = visits.set_index(['participant', 'stimulus', 'trial'])['t_start_s']
+        stems = {os.path.splitext(str(s))[0]: str(s) for s in visits['stimulus'].unique()}   # 'A' names 'A.png'
     for stim, fix in fixes.items():
         area_names = names.get(stim) if isinstance(names, dict) else names
         area_names = list(fix.areas_of_interest) if area_names is None else area_names
@@ -132,6 +188,13 @@ def area_visit_table(fixes, names=None):
         to_s = 1000. if fix.dur_unit == 'ms' else 1.
         t_abs = pd.to_numeric(fix.df['t_abs'], errors='coerce').to_numpy(dtype=float) if 't_abs' in fix.df.columns \
             else np.full(len(fix.df), np.nan)
+        if np.isnan(t_abs).all() and offsets is not None and fix.trial_col:
+            trial = fix.df[fix.trial_col].to_numpy()
+            t_in = (fix.t - fix.t.groupby([subj, trial]).transform('min')).to_numpy(dtype=float)
+            stim_key = str(stim) if str(stim) in stems.values() else stems.get(str(stim), str(stim))
+            keys = pd.MultiIndex.from_arrays([subj, np.repeat(stim_key, len(subj)), trial])
+            start = offsets.reindex(keys).to_numpy(dtype=float)
+            t_abs = (start + t_in) * 1000.   # the trial clock in ms, like t_abs
         for name in area_names:
             inside = np.asarray(fix.aoi_mask(name), dtype=bool)
             if not inside.any():
@@ -158,8 +221,10 @@ def area_visit_table(fixes, names=None):
     df_visits = df_visits.drop(columns=['run', 'dwell', 't_start', 't_end'])
     df_visits['order'] = df_visits.groupby('participant')['t_start_s'].rank(method='first')
     df_visits = df_visits.sort_values(['participant', 't_start_s', 'stimulus', 'trial'], na_position='last')
-    return df_visits[['participant', 'stimulus', 'trial', 'snapshot', 'n_fixations', 'dwell_s', 't_start_s', 't_end_s',
-                      'order']].reset_index(drop=True)
+    df_visits = df_visits[['participant', 'stimulus', 'trial', 'snapshot', 'n_fixations', 'dwell_s', 't_start_s',
+                           't_end_s', 'order']].reset_index(drop=True)
+    df_visits.attrs['clock'] = 'trials' if offsets is not None and has_clock(df_visits) else 'recording'
+    return df_visits
 
 
 def aoi_totals_over_stimuli(fixes, names=None, roster=None, reference=None):
@@ -246,7 +311,9 @@ def stimulus_sequence(df_episodes, sep=' > '):
         ls.append({'participant': subj, 'sequence': sep.join(df_['stimulus'].astype(str)),
                    'n_episodes': int(len(df_)), 'n_stimuli': int(df_['stimulus'].nunique()),
                    'n_revisits': int(df_['revisit'].sum())})
-    return pd.DataFrame.from_records(ls)
+    df_seq = pd.DataFrame.from_records(ls, columns=['participant', 'sequence', 'n_episodes', 'n_stimuli', 'n_revisits'])
+    order = {s: i for i, s in enumerate(natural_sorted(df_seq['participant'].unique()))}
+    return df_seq.sort_values('participant', key=lambda s: s.map(order)).reset_index(drop=True)
 
 
 def session_summary(df_visits, df_episodes=None, df_events=None, roster=None):
@@ -300,6 +367,153 @@ def merged_span(start, end):
     if cur_e is not None:
         total += cur_e - cur_s
     return total
+
+
+def revisit_table(df_episodes, roster=None):
+    """Participant x stimulus: the first stay against the returns (stays after a stay at another stimulus).
+
+    From episodes(): n_stays, n_returns (= n_stays - 1), returned, first_stay_s and returns_s (fixation time in the
+    first stay and in all later stays), mean_return_s, share_in_returns, first_stay_no (which stay of the
+    participant's route the first one was), return_after_s (pause between leaving the first stay and coming back
+    the first time), n_between (stays at other stimuli in that pause) and n_others_between (distinct other stimuli
+    in it: a circuit through the room before coming back). With a `roster` (a list, or a dict stimulus ->
+    participants) the participants who never looked get zero rows (looked = False)."""
+    ls = []
+    df_sorted = df_episodes.sort_values(['participant', 'episode_no'])
+    for subj, df_subj in df_sorted.groupby('participant', sort=False):
+        route = df_subj['stimulus'].to_numpy()
+        for stim, df_ in df_subj.groupby('stimulus', sort=False):
+            first = df_.iloc[0]
+            row = {'participant': subj, 'stimulus': stim, 'n_stays': int(len(df_)), 'n_returns': int(len(df_) - 1),
+                   'returned': len(df_) > 1, 'first_stay_s': float(first['dwell_s']),
+                   'returns_s': float(df_['dwell_s'].iloc[1:].sum()),
+                   'mean_return_s': float(df_['dwell_s'].iloc[1:].mean()) if len(df_) > 1 else np.nan,
+                   'first_stay_no': int(first['episode_no']), 'return_after_s': np.nan, 'n_between': np.nan,
+                   'n_others_between': np.nan}
+            if len(df_) > 1:
+                second = df_.iloc[1]
+                row['return_after_s'] = max(0., float(second['t_start_s'] - first['t_end_s']))
+                row['n_between'] = int(second['episode_no'] - first['episode_no'] - 1)
+                row['n_others_between'] = int(len(set(route[int(first['episode_no']):int(second['episode_no']) - 1])))
+            ls.append(row)
+    columns = ['participant', 'stimulus', 'n_stays', 'n_returns', 'returned', 'first_stay_s', 'returns_s',
+               'mean_return_s', 'first_stay_no', 'return_after_s', 'n_between', 'n_others_between']
+    df_rev = pd.DataFrame.from_records(ls, columns=columns)
+    df_rev['looked'] = True
+    if roster is not None:
+        stimuli = set(df_rev['stimulus'].unique()) | (set(roster) if isinstance(roster, dict) else set())
+        full = pd.DataFrame.from_records([{'participant': subj, 'stimulus': stim} for stim in natural_sorted(stimuli)
+                                          for subj in roster_of(roster, stim)], columns=['participant', 'stimulus'])
+        df_rev = full.merge(df_rev, on=['participant', 'stimulus'], how='left')
+        zero = df_rev['looked'].isna()
+        df_rev.loc[zero, ['n_stays', 'n_returns', 'first_stay_s', 'returns_s']] = 0
+        df_rev.loc[zero, 'returned'] = False
+        df_rev['looked'] = df_rev['looked'].eq(True)
+        df_rev['returned'] = df_rev['returned'].eq(True)
+    for col in ['n_stays', 'n_returns']:
+        df_rev[col] = df_rev[col].astype(int)
+    total = df_rev['first_stay_s'] + df_rev['returns_s']
+    df_rev['share_in_returns'] = (df_rev['returns_s'] / total.replace(0., np.nan)).where(df_rev['looked'])
+    order = {s: i for i, s in enumerate(natural_sorted(df_rev['participant'].astype(object).unique()))}
+    df_rev['_o'] = df_rev['participant'].astype(object).map(order)
+    return df_rev.sort_values(['_o', 'stimulus'], kind='stable').drop(columns='_o').reset_index(drop=True)
+
+
+def revisit_summary(df_revisits):
+    """One row per stimulus from revisit_table(): who looked, who came back, first stay against returns.
+
+    share_returned is of those who looked; returns_mean over those who looked (0 for the ones who never came back),
+    first_stay_*_s and share_in_returns_mean over those who looked, returns_*_s, mean_return_median_s,
+    return_after_median_s, n_between_median and n_others_between_median over those who returned;
+    share_of_stays_returns = all returns / all stays at the stimulus."""
+    ls = []
+    for stim, df_ in df_revisits.groupby('stimulus', sort=False):
+        looked = df_[df_['looked']]
+        back = looked[looked['returned']]
+        ls.append({'stimulus': stim, 'n_participants': int(len(df_)), 'n_looked': int(len(looked)),
+                   'n_returned': int(len(back)),
+                   'share_returned': float(len(back) / len(looked)) if len(looked) else np.nan,
+                   'returns_mean': float(looked['n_returns'].mean()) if len(looked) else np.nan,
+                   'returns_max': int(looked['n_returns'].max()) if len(looked) else 0,
+                   'share_of_stays_returns': float(looked['n_returns'].sum() / looked['n_stays'].sum()) if len(looked) else np.nan,
+                   'first_stay_median_s': float(looked['first_stay_s'].median()) if len(looked) else np.nan,
+                   'first_stay_mean_s': float(looked['first_stay_s'].mean()) if len(looked) else np.nan,
+                   'returns_median_s': float(back['returns_s'].median()) if len(back) else np.nan,
+                   'returns_mean_s': float(back['returns_s'].mean()) if len(back) else np.nan,
+                   'mean_return_median_s': float(back['mean_return_s'].median()) if len(back) else np.nan,
+                   'share_in_returns_mean': float(looked['share_in_returns'].mean()) if len(looked) else np.nan,
+                   'return_after_median_s': float(back['return_after_s'].median()) if len(back) else np.nan,
+                   'n_between_median': float(back['n_between'].median()) if len(back) else np.nan,
+                   'n_others_between_median': float(back['n_others_between'].median()) if len(back) else np.nan})
+    df_sum = pd.DataFrame.from_records(ls)
+    if len(df_sum):
+        order = {s: i for i, s in enumerate(natural_sorted(df_sum['stimulus'].unique()))}
+        df_sum = df_sum.sort_values('stimulus', key=lambda s: s.map(order)).reset_index(drop=True)
+    return df_sum
+
+
+def show_revisit_bars(ax, df_revisits, statistic='mean', colors=('#5aa9ff', '#ffb347'), stimuli=None):
+    """One horizontal bar per stimulus: fixation time in the first stay and in the returns, over those who looked.
+
+    `statistic` is 'mean' or 'median' over the participants who looked at the stimulus (non-returners contribute 0 s
+    of returns); the label at the bar's end says how many of them came back."""
+    assert statistic in ('mean', 'median')
+    looked = df_revisits[df_revisits['looked']]
+    if stimuli is None:
+        stimuli = natural_sorted(looked['stimulus'].unique())
+    agg = looked.groupby('stimulus')[['first_stay_s', 'returns_s']].agg(statistic).reindex(stimuli).fillna(0.)
+    n_looked = looked.groupby('stimulus').size().reindex(stimuli).fillna(0).astype(int)
+    n_back = looked.groupby('stimulus')['returned'].sum().reindex(stimuli).fillna(0).astype(int)
+    y = np.arange(len(stimuli))
+    first, back = agg['first_stay_s'].to_numpy(), agg['returns_s'].to_numpy()
+    ax.barh(y, first, color=colors[0], label='first stay', height=0.7)
+    ax.barh(y, back, left=first, color=colors[1], label='returns', height=0.7)
+    x_max = float((first + back).max()) if len(stimuli) else 1.
+    for i, stim in enumerate(stimuli):
+        share = f" ({100 * n_back[stim] / n_looked[stim]:.0f} %)" if n_looked[stim] else ""
+        ax.text(first[i] + back[i] + 0.01 * x_max, i, f"{n_back[stim]} of {n_looked[stim]} returned{share}",
+                va='center', fontsize=8)
+    ax.set_yticks(y)
+    ax.set_yticklabels([str(s) for s in stimuli], fontsize=7 if len(stimuli) > 30 else 9)
+    ax.set_ylim(len(stimuli) - 0.4, -0.6)
+    ax.set_xlim(0, x_max * 1.45 if x_max > 0 else 1.)
+    ax.set_xlabel(f"Fixation time (s), {statistic} over the participants who looked")
+    ax.legend(loc='lower right', fontsize=8, frameon=False)
+    return agg.assign(n_looked=n_looked, n_returned=n_back)
+
+
+def show_stay_matrix(ax, df_revisits, subjects=None, stimuli=None, cmap='viridis', annotate='auto'):
+    """Participants (rows) x stimuli (columns): how many stays each participant had at each stimulus (0 = never looked).
+
+    Numbers are written into the cells when the matrix is small (`annotate` 'auto': up to 40 rows and 25 columns),
+    always with True, never with False."""
+    if subjects is None:
+        subjects = natural_sorted(df_revisits['participant'].unique())
+    if stimuli is None:
+        stimuli = natural_sorted(df_revisits['stimulus'].unique())
+    matrix = df_revisits.pivot_table(index='participant', columns='stimulus', values='n_stays', aggfunc='sum') \
+        .reindex(index=subjects, columns=stimuli).fillna(0).astype(int)
+    image = ax.imshow(matrix.to_numpy(), cmap=cmap, aspect='auto', interpolation='nearest', vmin=0)
+    ax.set_xticks(range(len(stimuli)))
+    ax.set_xticklabels([str(s) for s in stimuli], rotation=45, ha='right', fontsize=7 if len(stimuli) > 20 else 8)
+    if len(subjects) <= 40:
+        ax.set_yticks(range(len(subjects)))
+        ax.set_yticklabels([str(s) for s in subjects], fontsize=7 if len(subjects) > 30 else 8)
+    else:
+        step = 10 if len(subjects) <= 200 else 25
+        ax.set_yticks(range(0, len(subjects), step))
+        ax.set_yticklabels([str(subjects[i]) for i in range(0, len(subjects), step)], fontsize=7)
+        ax.set_ylabel(f"participants ({len(subjects)})")
+    if annotate is True or (annotate == 'auto' and len(subjects) <= 40 and len(stimuli) <= 25):
+        values = matrix.to_numpy()
+        threshold = values.max() / 2. if values.max() else 0.
+        for i in range(len(subjects)):
+            for j in range(len(stimuli)):
+                ax.text(j, i, str(values[i, j]), ha='center', va='center', fontsize=7,
+                        color='black' if values[i, j] > threshold else 'white')
+    cbar = ax.figure.colorbar(image, ax=ax, fraction=0.03, pad=0.02)
+    cbar.set_label("stays")
+    return matrix
 
 
 def stimulus_palette(stimuli):
@@ -356,7 +570,10 @@ def show_visit_timeline(ax, df_visits, subjects=None, stimuli=None, colors=None,
         ax.set_yticklabels([str(subjects[i]) for i in range(0, len(subjects), step)], fontsize=7)
         ax.set_ylabel(f"participants ({len(subjects)})")
     ax.set_ylim(len(subjects) - 0.4, -0.6)
-    ax.set_xlabel("Time since the first mapped fixation (s)" if relative else "Recording time (s)")
+    if clock_kind(df_visits) == 'trials':
+        ax.set_xlabel("Viewing time (s): visits laid end to end in trial order, pauses between them not counted")
+    else:
+        ax.set_xlabel("Time since the first mapped fixation (s)" if relative else "Recording time (s)")
     handles = [Patch(color=colors[s], label=s) for s in stimuli]
     if df_events is not None and len(df_events):
         handles.append(plt.Line2D([], [], marker='|', color='white', ls='none', label='logged event'))

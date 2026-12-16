@@ -33,11 +33,12 @@ for one standing in front of it.
 `creapy` picks the setting when a file is opened (EyeLink reports open in the lab setting, Tobii Pro Lab exports in
 the museum setting; *Analysis > Recording Setting* switches it). In the museum setting,
 scanpaths and saccades break between visits and at pauses, the time filter means "the first seconds of each
-visit", a **Visits** view counts who came to which wall, how often and for how long, and the analyses that assume
-one quiet viewing of fixed length (time series, similarity of whole viewing patterns, recurrence) are
-greyed out, with the reason shown on hover. The saccade heatmap is greyed out there as well, because its smoothing is
-set in pixels of a photograph that visitors saw from different distances. In the lab setting those analyses are available and Visits is greyed
-out instead.
+visit", a **Visits** view counts who came to which wall, how often and for how long, a **Revisits** view asks who
+came back, and the analyses that assume one quiet viewing of fixed length (time series, similarity of whole viewing
+patterns, recurrence) are greyed out, with the reason shown on hover. The saccade heatmap is greyed out there as
+well, because its smoothing is set in pixels of a photograph that visitors saw from different distances. In the lab
+setting those analyses are available; Visits and Revisits are available there only when participants could move
+back and forth between the pictures (one trial per viewing), and greyed out otherwise.
 
 `creapy` is one of the CReA Lab's eye-tracking tools; the others, and the lab's work with eye-tracking glasses, are
 described on its [Methods and Software](https://crea.univie.ac.at/projects/methods) page.
@@ -76,8 +77,10 @@ The start screen offers three ways in:
   participant table) and **Compare Side by Side** draws the heatmaps, scanpaths,
   directions, areas and statistics once per group, picture or time window.
   The Statistics view gives the numbers behind the pictures and a test of the difference.
-- **Who came back** (museum only). A timeline of every visitor's visits to every wall, totals per visitor and
-  wall, who looked at a painting at all, and in which order the walls were seen.
+- **Who came back.** A timeline of every visitor's visits to every wall, totals per visitor and wall, who looked at
+  a painting at all, in which order the walls were seen, and the returns: who came back to a work after looking at
+  another one, how often, how soon, and how the first stay compares with the returns. In the museum always; in the
+  lab when the participants could move back and forth between the pictures.
 
 | | | |
 |---|---|---|
@@ -135,7 +138,7 @@ creapy.group_comparison(creapy.participant_table(fix, sac), grouping)
 ```
 
 Mobile recordings: `creapy.load_prolab_event_export`, `attach_intervals` for the recording clock,
-`visit_table`, `episodes`, `stimulus_totals` and `session_summary` in `creapy.stats.visits`.
+`visit_table`, `episodes`, `stimulus_totals`, `session_summary` and `revisit_table` in `creapy.stats.visits`.
 [`docs/LIBRARY.md`](https://github.com/xysLong/creapy/blob/main/docs/LIBRARY.md) maps every view of the app to
 its library call; `tutorial.ipynb` and `demo_similarity.ipynb` run on the example dataset.
 

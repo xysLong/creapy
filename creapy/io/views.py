@@ -15,7 +15,8 @@ from creapy.aoi.sequence import (transition_matrix, show_scarf_plot, show_transi
 from creapy.aoi.aoi import LabelAOI
 from creapy.stats.descriptives import add_zero_rows
 from creapy.stats.visits import (visit_table, episodes, stimulus_totals, stimulus_sequence, session_summary,
-                                 show_visit_timeline, has_clock, area_visit_table, aoi_totals_over_stimuli, unit_summary)
+                                 show_visit_timeline, has_clock, area_visit_table, aoi_totals_over_stimuli, unit_summary,
+                                 clock_kind, revisit_table, revisit_summary, show_revisit_bars, show_stay_matrix)
 
 DARK_BG = '#121212'
 DARK_RC = {'text.color': 'white', 'axes.labelcolor': 'white', 'axes.edgecolor': 'white',
@@ -257,24 +258,47 @@ def area_rosters(ctx, roster):
 
 def visits_of(ctx, params, progress=None):
     subjects = ctx.get('subjects')
+    df_all, mapping = ctx['table'], ctx['mapping']
+    if subjects is not None:
+        df_all = df_all[df_all[mapping['subj_index_col']].isin(list(subjects))]
+    if len(df_all) == 0:
+        raise Hint("The selected participants have no fixations in this dataset.")
+    df_visits = visit_table(df_all, mapping)
     if params.get('unit') == 'areas':
         fixes = all_datasets(ctx, progress)
         per_stim = names_of(ctx, fixes)
         if not any(per_stim.values()):
             raise Hint("No area is ticked on any stimulus. Draw areas in the view Areas of Interest or add the areas "
                        "of the export there (tick 'On every stimulus').")
-        df_visits = area_visit_table({stim: fix for stim, (fix, _) in fixes.items()}, names=per_stim)
+        df_areas = area_visit_table({stim: fix for stim, (fix, _) in fixes.items()}, names=per_stim, visits=df_visits)
         if subjects is not None:
-            df_visits = df_visits[df_visits['participant'].isin(list(subjects))]
-        if len(df_visits) == 0:
+            df_areas = df_areas[df_areas['participant'].isin(list(subjects))]
+        if len(df_areas) == 0:
             raise Hint("The selected participants never fixated a ticked area.")
-        return df_visits
-    df_all, mapping = ctx['table'], ctx['mapping']
-    if subjects is not None:
-        df_all = df_all[df_all[mapping['subj_index_col']].isin(list(subjects))]
-    if len(df_all) == 0:
-        raise Hint("The selected participants have no fixations in this dataset.")
-    return visit_table(df_all, mapping)
+        return df_areas
+    return df_visits
+
+
+def clock_hint(ctx):
+    if ctx.get('setting') == 'mobile':
+        return Hint("This export restarts its clock with every visit, so the order of visits across stimuli is "
+                    "unknown.\n\nAnalysis > Add Recording Clock loads the AOI-based metrics export of the same "
+                    "Pro Lab project, which states when every visit started. Totals per stimulus and the session "
+                    "summary work without it.")
+    return Hint("The order of the viewings is unknown: the table has no trial column that counts each participant's "
+                "viewings across all stimuli (like EyeLink's TRIAL_INDEX), and no recording clock.")
+
+
+def glance_text(params):
+    min_stay = params.get('min_stay_s', 0.)
+    return f", stays under {min_stay:g} s ignored as glances" if min_stay else ""
+
+
+def clock_note(df_visits):
+    if clock_kind(df_visits) == 'trials':
+        return (" Times: the visits laid end to end in trial order (the pauses between them are not recorded), so "
+                "consecutive visits of one stimulus always join one stay.")
+    return ""
 
 
 def prepare_visits(fix, sac, params, ctx, progress):
@@ -299,11 +323,9 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
     clock = has_clock(df_visits)
     needs_clock = display in ('Timeline', 'Episodes (table)', 'Stimulus sequence (table)')
     if needs_clock and not clock:
-        raise Hint("This export restarts its clock with every visit, so the order of visits across stimuli is "
-                   "unknown.\n\nAnalysis > Add Recording Clock loads the AOI-based metrics export of the same "
-                   "Pro Lab project, which states when every visit started. Totals per stimulus and the session "
-                   "summary work without it.")
-    df_episodes = episodes(df_visits, merge_gap_s=params.get('merge_gap_s', 0.)) if clock else None
+        raise clock_hint(ctx)
+    df_episodes = episodes(df_visits, merge_gap_s=params.get('merge_gap_s', 0.),
+                           min_stay_s=params.get('min_stay_s', 0.)) if clock else None
     roster = ctx.get('roster')
     if ctx.get('subjects') is not None and roster:
         roster = [s for s in roster if s in set(ctx['subjects'])]
@@ -316,8 +338,9 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
 
     gap = params.get('merge_gap_s', 0.)
     gap_text = "joined whatever the pause" if gap is None else f"joined when paused at most {gap:g} s"
+    gap_text += glance_text(params)
     area_note = (" Areas: a visit is a run of consecutive fixations inside a ticked area, on any snapshot (column "
-                 "snapshot)." if areas else "")
+                 "snapshot)." if areas else "") + clock_note(df_visits)
     if display == 'Visits (table)':
         return with_group(df_visits), (f"One row per participant, {unit} and visit{suffix}. dwell_s = fixation time "
                                        "inside the visit; t_start_s / t_end_s on the recording clock"
@@ -332,7 +355,7 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
         if roster and ctx.get('roster_of'):
             kept = set(roster)
             roster_by_stim = area_rosters(ctx, roster) if areas else \
-                {stim: [s_ for s_ in subs if s_ in kept] for stim, subs in ctx['roster_of'].items()}
+                {stim: [s_ for s_ in subs if s_ in kept] for stim, subs in ctx.get('roster_by_value', ctx['roster_of']).items()}
         df_tot = stimulus_totals(df_visits, roster=roster_by_stim, df_episodes=df_episodes)
         if display == 'Summary per stimulus (table)':
             df_sum = unit_summary(df_tot)
@@ -362,9 +385,75 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
     highlight = ctx.get('stim_value') if params.get('highlight') and not areas else None
     show_visit_timeline(ax, df_visits, subjects=list(subjects), relative=params.get('relative', True),
                         df_events=df_events, highlight=highlight)
-    title_with_note(ax, f"Visits of {units} on the recording clock · {len(subjects)} participants", ctx)
+    on_clock = "in trial order" if clock_kind(df_visits) == 'trials' else "on the recording clock"
+    title_with_note(ax, f"Visits of {units} {on_clock} · {len(subjects)} participants", ctx)
     fig.tight_layout()
     return with_group(df_visits)
+
+
+def prepare_revisits(fix, sac, params, ctx, progress):
+    prepare_visits(fix, sac, params, ctx, progress)
+
+
+def draw_revisits(fix, sac, params, ctx, fig, ax):
+    display = params['display']
+    note = ctx.get('note')
+    suffix = f" · {note}" if note else ""
+    grouping = ctx.get('grouping_all') or ctx.get('grouping')
+    areas = params.get('unit') == 'areas'
+    unit, units = ('area', 'areas') if areas else ('stimulus', 'stimuli')
+    df_visits = visits_of(ctx, params)
+    if not has_clock(df_visits):
+        raise clock_hint(ctx)
+    df_episodes = episodes(df_visits, merge_gap_s=None, min_stay_s=params.get('min_stay_s', 0.))
+    roster = ctx.get('roster')
+    if ctx.get('subjects') is not None and roster:
+        roster = [s for s in roster if s in set(ctx['subjects'])]
+    roster_by_stim = roster
+    if roster and ctx.get('roster_of'):
+        kept = set(roster)
+        roster_by_stim = area_rosters(ctx, roster) if areas else \
+            {stim: [s_ for s_ in subs if s_ in kept] for stim, subs in ctx.get('roster_by_value', ctx['roster_of']).items()}
+    df_rev = revisit_table(df_episodes, roster=roster_by_stim)
+    if len(df_rev) == 0:
+        raise Hint("No stay is left: every stay is shorter than the chosen 'Ignore stays shorter than'. Lower it.")
+
+    def with_group(df_):
+        if grouping and 'participant' in df_.columns:
+            df_.insert(1, 'group', df_['participant'].astype(object).map(grouping))
+        return df_
+
+    stay_text = (f"A stay = consecutive visits of one {unit}, whatever the pause between them"
+                 f"{glance_text(params)}; a return = a stay after a stay at another {unit}.")
+    area_note = (" Areas: a visit is a run of consecutive fixations inside a ticked area, on any stimulus."
+                 if areas else "") + clock_note(df_visits)
+    if display == 'Returns (table)':
+        return with_group(df_rev), (f"One row per participant and {unit}{suffix}. {stay_text} n_stays, n_returns; "
+                                    "first_stay_s / returns_s = fixation time in the first stay and in all returns; "
+                                    "mean_return_s = fixation time per return; share_in_returns = returns_s of the "
+                                    "total; first_stay_no = which stay of the participant's route the first one was; "
+                                    "return_after_s = pause between leaving the first stay and the first return; "
+                                    f"n_between / n_others_between = stays / distinct other {units} in that pause"
+                                    + ("; looked = False: never fixated (zeros)." if roster else ".")
+                                    + area_note)
+    if display == 'Summary per stimulus (table)':
+        return revisit_summary(df_rev), (f"One row per {unit}{suffix}. {stay_text} n_looked = participants with a "
+                                         f"fixation on it" + (" (of every participant of the dataset)" if roster else "")
+                                         + "; share_returned = of those who looked; returns_mean over those who looked "
+                                         "(0 for the ones who never came back); first_stay_*_s over those who looked, "
+                                         "returns_*_s, mean_return_median_s, return_after_median_s, n_between_median "
+                                         "and n_others_between_median over those who returned; share_of_stays_returns "
+                                         "= all returns / all stays." + area_note)
+    subjects = ctx.get('subjects') or creapy.natural_sorted(df_rev['participant'].unique())
+    if display == 'Stays per participant (matrix)':
+        show_stay_matrix(ax, df_rev, subjects=list(subjects))
+        title_with_note(ax, f"Stays per participant and {unit} · {len(subjects)} participants", ctx)
+        fig.tight_layout()
+        return with_group(df_rev)
+    df_bars = show_revisit_bars(ax, df_rev, statistic=params.get('statistic', 'mean'))
+    title_with_note(ax, f"First stay and returns per {unit} · {len(subjects)} participants", ctx)
+    fig.tight_layout()
+    return df_bars.reset_index()
 
 
 def curve_values(fix, sac, curve):
@@ -580,7 +669,7 @@ ALL_STIMULI_DISPLAYS = ["All stimuli: participants (table)", "All stimuli: areas
 
 def dataset_level(view_name, params):
     """True when the view's current display runs over every stimulus of the dataset, not the selected one."""
-    return view_name == 'Visits' or (view_name == 'Statistics' and params.get('display') in ALL_STIMULI_DISPLAYS)
+    return view_name in ('Visits', 'Revisits') or (view_name == 'Statistics' and params.get('display') in ALL_STIMULI_DISPLAYS)
 
 
 def prepare_statistics(fix, sac, params, ctx, progress):
@@ -723,6 +812,7 @@ VIEW_SPECS = {
     "Recurrence": (None, draw_recurrence, 'plot'),
     "Statistics": (prepare_statistics, draw_statistics, 'plot'),
     "Visits": (prepare_visits, draw_visits, 'plot'),
+    "Revisits": (prepare_revisits, draw_revisits, 'plot'),
 }
 
 SACCADE_VIEWS = ["Saccade Scanpath", "Saccade Heatmap", "Saccade Directions", "Saccade Similarity", "Time Series"]

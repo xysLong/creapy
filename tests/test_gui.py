@@ -12,6 +12,7 @@ import pandas as pd  # noqa: E402
 import creapy  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 from creapy.io import main as gui  # noqa: E402
+from creapy.aoi.aoi import AOI  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -351,7 +352,7 @@ def test_tobii_snapshot_export_opens_in_mobile_setting(qapp, silent_boxes, tmp_p
     w3.open_project(str(project))
     assert w3.setting == 'mobile'
     w3.set_setting('lab')
-    assert all(w3.left_toolbar.item(i).flags() & Qt.ItemIsEnabled for i, n in enumerate(w3.VIEWS) if n not in w3.MOBILE_ONLY_VIEWS)
+    assert all(w3.left_toolbar.item(i).flags() & Qt.ItemIsEnabled for i, n in enumerate(w3.VIEWS) if n not in w3.VISIT_VIEWS)
     assert not (w3.left_toolbar.item(w3.VIEWS.index('Visits')).flags() & Qt.ItemIsEnabled)
     assert w3.dataset_fix.max_gap is None and w3.filter_bar.time_title.text() == "Time window:"
 
@@ -360,8 +361,9 @@ def test_example_stays_in_lab_setting(qapp, silent_boxes):
     from PySide6.QtCore import Qt
     w = open_example(qapp)
     assert w.setting == 'lab' and w.dataset_fix.max_gap is None
-    assert all(w.left_toolbar.item(i).flags() & Qt.ItemIsEnabled for i, n in enumerate(w.VIEWS) if n not in w.MOBILE_ONLY_VIEWS)
+    assert all(w.left_toolbar.item(i).flags() & Qt.ItemIsEnabled for i, n in enumerate(w.VIEWS) if n not in w.VISIT_VIEWS)
     assert 'lab setting' in w.left_toolbar.item(w.VIEWS.index('Visits')).toolTip()
+    assert not (w.left_toolbar.item(w.VIEWS.index('Revisits')).flags() & Qt.ItemIsEnabled)
 
 
 def test_mobile_time_filter_and_compare(qapp, silent_boxes):
@@ -407,6 +409,12 @@ def test_recording_clock_label_aois_visits_and_participant_table(qapp, silent_bo
 
     i_visits = w.VIEWS.index("Visits")
     assert w.left_toolbar.item(i_visits).flags() & gui.Qt.ItemIsEnabled
+    w.left_toolbar.setCurrentRow(w.VIEWS.index("Revisits"))
+    for display in w.revisits_toolbar.AVAILABLE_DISPLAY:
+        w.revisits_toolbar.display_selector.setCurrentText(display)
+        w.run_revisits()
+        assert w.current_table is not None, display
+    assert set(w.current_table.columns) >= {'stimulus', 'n_looked', 'n_returned', 'share_returned'}
     w.left_toolbar.setCurrentRow(i_visits)
     for display in w.visits_toolbar.AVAILABLE_DISPLAY:
         w.visits_toolbar.display_selector.setCurrentText(display)
@@ -932,3 +940,87 @@ def test_opening_a_lab_dataset_renders_the_selected_view(qapp, silent_boxes):
     QTimer.singleShot(600, loop.quit)
     loop.exec()
     assert runs == ["Fixation Heatmap", "Fixation Heatmap"]
+
+
+def test_lab_trials_that_repeat_a_stimulus_get_visits_and_revisits(qapp, silent_boxes, tmp_path, monkeypatch):
+    from PIL import Image
+    from tests.test_visits import lab_table
+    df, mapping = lab_table({'P1': ['A', 'B', 'A', 'C'], 'P2': ['A', 'B', 'C'], 'P3': ['C', 'B', 'A', 'B']})
+    for img in ['A', 'B', 'C']:
+        Image.new('RGB', (200, 100), (90, 90, 90)).save(tmp_path / f"{img}.png")
+    df['image'] = df['image'] + '.png'
+    table = tmp_path / "fixations.csv"
+    df.to_csv(table, index=False)
+
+    class AcceptLabMapping(AcceptMapping):
+        def get_mapping(self):
+            return mapping
+
+    monkeypatch.setattr(gui, 'ColumnMappingDialog', AcceptLabMapping)
+    monkeypatch.setattr(gui.QFileDialog, 'getExistingDirectory', lambda *a, **k: str(tmp_path))
+    w = gui.MainWindow(synchronous=True)
+    w.import_dataset(True, path=str(table))
+    assert w.setting == 'lab' and w.trial_clock and w.repeats and w.clock_available()
+    for name in w.VISIT_VIEWS:
+        assert w.left_toolbar.item(w.VIEWS.index(name)).flags() & Qt.ItemIsEnabled, name
+    w.left_toolbar.setCurrentRow(w.VIEWS.index("Revisits"))
+    w.revisits_toolbar.display_selector.setCurrentText('Returns (table)')
+    w.run_revisits()
+    assert sorted(w.current_table['stimulus'].unique()) == ['A.png', 'B.png', 'C.png']   # no phantom name-keyed rows
+    row = w.current_table.set_index(['participant', 'stimulus']).loc[('P1', 'A.png')]
+    assert row['n_returns'] == 1 and row['n_between'] == 1 and np.isclose(row['return_after_s'], 0.8)
+    assert len(w.current_table) == 9 and w.current_table['looked'].all()
+    for display in w.revisits_toolbar.AVAILABLE_DISPLAY:
+        w.revisits_toolbar.display_selector.setCurrentText(display)
+        w.run_revisits()
+        assert w.current_table is not None, display
+    for path in w.stim_dfs:   # areas inherit the trial clock although the stimulus value carries '.png'
+        w.aois[path] = {'left': AOI.rectangle('left', 0, 0, 50, 100), 'right': AOI.rectangle('right', 50, 0, 200, 100)}
+    w.refresh_aoi_controls()
+    w.revisits_toolbar.unit_selector.setCurrentIndex(1)
+    w.revisits_toolbar.display_selector.setCurrentText('Returns (table)')
+    w.run_revisits()
+    assert w.current_table is not None and w.current_table.set_index(['participant', 'stimulus']).loc[('P1', 'left'), 'n_returns'] >= 1
+    assert not any(s[0] == 'information' and 'order of the viewings' in s[2] for s in silent_boxes)
+    w.revisits_toolbar.unit_selector.setCurrentIndex(0)
+    w.zero_rows_action.setChecked(False)
+    w.revisits_toolbar.min_stay_slider.setValue(len(w.revisits_toolbar.AVAILABLE_MIN_STAY) - 1)   # every stay is a glance
+    w.revisits_toolbar.display_selector.setCurrentText('Stays per participant (matrix)')
+    w.run_revisits()
+    assert any(s[0] == 'information' and 'No stay is left' in s[2] for s in silent_boxes)
+    w.revisits_toolbar.min_stay_slider.setValue(0)
+    w.zero_rows_action.setChecked(True)
+    project = tmp_path / 'lab.creapy.json'   # a reopened project keeps the first stimulus's areas (no recording clock here)
+    monkeypatch.setattr(gui.QFileDialog, 'getSaveFileName', lambda *a, **k: (str(project), ''))
+    w.save_project()
+    w3 = gui.MainWindow(synchronous=True)
+    w3.open_project(str(project))
+    first = w3.current_path
+    assert set(w3.aois[first]) == {'left', 'right'} and w3.base_datasets(first)[0].areas_of_interest is w3.aois[first]
+    w3.left_toolbar.setCurrentRow(w3.VIEWS.index("Areas of Interest"))
+    w3.aoi_toolbar.display_selector.setCurrentText('Metrics table')
+    w3.run_aoi()
+    assert w3.current_table is not None and set(w3.current_table['aoi']) == {'left', 'right'}
+    assert not any(s[0] == 'information' and 'Draw an area' in s[2] for s in silent_boxes)
+    w3.close()
+    w.left_toolbar.setCurrentRow(w.VIEWS.index("Visits"))
+    for display in w.visits_toolbar.AVAILABLE_DISPLAY:
+        w.visits_toolbar.display_selector.setCurrentText(display)
+        w.run_visits()
+    assert w.current_table.set_index('participant').loc['P3', 'sequence'] == 'C.png > B.png > A.png > B.png'
+    w.visits_toolbar.display_selector.setCurrentText('Timeline')
+    w.run_visits()
+    assert 'in trial order' in w.painter.current_fig.axes[0].get_title(loc='left')
+    attributes = tmp_path / 'participants.csv'   # id column called exactly 'participant'
+    pd.DataFrame({'participant': ['P1', 'P2', 'P3'], 'age': [31, 45, 28], 'group': ['a', 'b', 'a']}).to_csv(attributes, index=False)
+    assert w.import_attributes(str(attributes), quiet=True) and w.attributes_id_col == 'participant'
+    assert list(w.attributes.columns) == ['age', 'group'] and w.attributes.loc['P2', 'age'] == 45
+    assert [s for s in silent_boxes if s[0] in ('critical', 'warning')] == []
+    df_once = df[df['TRIAL_INDEX'] <= 2]   # one viewing per stimulus: nothing to count
+    df_once.to_csv(table, index=False)
+    w2 = gui.MainWindow(synchronous=True)
+    w2.import_dataset(True, path=str(table))
+    assert w2.trial_clock and not w2.repeats
+    for name in w2.VISIT_VIEWS:
+        assert not (w2.left_toolbar.item(w2.VIEWS.index(name)).flags() & Qt.ItemIsEnabled), name
+        assert 'lab setting' in w2.left_toolbar.item(w2.VIEWS.index(name)).toolTip()
