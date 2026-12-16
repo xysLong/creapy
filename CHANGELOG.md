@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 (unreleased)
+
+- Table captions say what the revisit columns count: `revisits` in the AOI metrics table (runs inside an area
+  after the first), `n_revisits` in Visits totals and sequence (episodes after the first) against the returns of
+  the view Revisits (a stay at another stimulus in between).
+
 ## 0.2.3 (2026-12-16)
 
 Revisits

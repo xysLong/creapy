@@ -123,8 +123,9 @@ def draw_aoi(fix, sac, params, ctx, fig, ax):
                         "of the participant's fixation time on this stimulus"
                         + (f"; dwell_share_of_reference = share of the time inside '{ref}'" if ref else "")
                         + "; dwell_per_area = dwell_share divided by the area's share of the image; "
-                        "time_to_first_fixation in s; n_visits = runs of consecutive fixations inside; "
-                        "mean_within_saccade_px = mean jump between two fixations inside; hit = fixated at all"
+                        "time_to_first_fixation in s; n_visits = runs of consecutive fixations inside; revisits = "
+                        "n_visits - 1, runs after the first on this stimulus (a look elsewhere on the picture in "
+                        "between); mean_within_saccade_px = mean jump between two fixations inside; hit = fixated at all"
                         + ("; looked = False: no fixation on this stimulus at all." if ctx.get('roster') else "."))
     if display == 'Sequences (table)':
         df_runs = aoi_run_sequences(fix, names=names, min_run_s=params.get('min_run_s', 0.),
@@ -362,14 +363,18 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
             return df_sum, (f"One row per {unit}{suffix}: n_looked / share_looked = participants with a fixation on it"
                             + (" (of every participant of the dataset)" if roster else "")
                             + "; dwell_median / dwell_mean in s over everyone, *_looked over those who looked; "
-                            "n_revisits_mean and share_revisited need the recording clock; n_rank_1 = for how many "
+                            "n_revisits_mean / share_revisited = episodes after the first (the view Revisits counts "
+                            "returns, which need another stimulus in between), need the recording clock; n_rank_1 = for how many "
                             f"participants this was the longest-looked {unit}; share_of_total_dwell = its share of "
                             f"all fixation time on the listed {units}.{area_note}")
         return with_group(df_tot), (f"One row per participant and {unit}{suffix}. dwell_s = total fixation time; "
                                     "share_of_mapped = share of the participant's fixation time over all listed "
                                     f"{units}; rank 1 = the participant's longest-looked {unit}; n_visits = visits in "
-                                    "the export; n_episodes / n_revisits / first_episode_s / later_episodes_s need "
-                                    "the recording clock" + (f" (visits {gap_text})" if clock else " (NaN without it)")
+                                    "the export; n_episodes = stays (visits " + gap_text + "); n_revisits = episodes "
+                                    "after the first, a pause longer than that is enough (returns after another "
+                                    f"{unit}: view Revisits); first_episode_s / later_episodes_s = fixation time in the "
+                                    "first episode and the later ones; all four need the recording clock"
+                                    + ("" if clock else " (NaN without it)")
                                     + ("; looked = False: never fixated (zeros)." if roster else ".") + area_note)
     if display == 'Session summary (table)':
         df_sum = session_summary(df_visits, df_episodes, df_events, roster=roster)
@@ -380,7 +385,8 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
     if display == 'Stimulus sequence (table)':
         df_seq = stimulus_sequence(df_episodes)
         return with_group(df_seq), (f"One row per participant{suffix}: the {units} in the order of the stays "
-                                    f"(visits {gap_text}); n_revisits = stays at a {unit} seen before.{area_note}")
+                                    f"(visits {gap_text}); n_revisits = stays at a {unit} seen before, after a pause or "
+                                    f"after another {unit}.{area_note}")
     subjects = ctx.get('subjects') or creapy.natural_sorted(df_visits['participant'].unique())
     highlight = ctx.get('stim_value') if params.get('highlight') and not areas else None
     show_visit_timeline(ax, df_visits, subjects=list(subjects), relative=params.get('relative', True),
@@ -774,7 +780,8 @@ def statistics_over_stimuli(display, ctx, suffix):
         return finish(df_all), ("Every ticked area of every stimulus, one row per participant, stimulus and area"
                                 f"{suffix}. share_of_areas = share of the participant's fixation time over all listed "
                                 "areas; share_of_mapped = share of all their fixations on any stimulus; rank 1 = the "
-                                "participant's longest-looked area; dwell_per_area = share per share of image"
+                                "participant's longest-looked area; dwell_per_area = share per share of image; "
+                                "revisits = runs of fixations inside the area after the first on that stimulus"
                                 + ("; looked = False: no fixation on that stimulus (zeros for the participants of "
                                    "that stimulus's condition when groups or the snapshot names tell it, else for "
                                    "everyone)." if roster else "."))
