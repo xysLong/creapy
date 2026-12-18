@@ -38,7 +38,12 @@ visitors choose how long they look, come back to a wall and look away in between
 snapshot export and switches to the <i>mobile</i> setting (status bar, right): scanpaths and saccades break
 between visits and wherever the eyes were off the snapshot, the time filter means the time within each visit,
 Statistics counts visits, and the views that need a fixed viewing time or distance are greyed out (hover over
-them for the reason). <i>Analysis &gt; Recording Setting</i> changes the setting by hand.</p>
+them for the reason). <i>Analysis &gt; Recording Setting</i> changes the setting by hand. A lab recording whose
+participants chose their own viewing time (a key press ended the trial, so the trials of one picture differ
+widely in length) is <i>self-paced</i> (status bar): the time filter means the first seconds of each viewing,
+Time Series curves run over the first viewing of each participant and turn dashed once a quarter of them have
+stopped looking, Statistics counts viewings, and the analyses that compare whole viewings of a fixed length are
+greyed out. With repeated viewings of a picture, Visits and Revisits become available as well.</p>
 
 <h3>The views</h3>
 <ul>

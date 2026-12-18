@@ -19,7 +19,8 @@ Presented as a poster at DHd 2026 (see Citation). Source: <https://github.com/xy
 `creapy` knows two recording settings and shows different things for each, because the data mean different things.
 
 **In the lab (EyeLink and other screen-based trackers).** A person sits still in front of a screen. Every picture is shown
-to everyone for the same number of seconds, in a known order, at the same distance. Viewers are directly
+to everyone for the same number of seconds, in a known order, at the same distance (or, in a self-paced experiment,
+for as long as each person chooses; `creapy` reads that off the trial lengths and treats it as described below). Viewers are directly
 comparable: the first three seconds of one person are the first three seconds of everyone, a scanpath is one
 uninterrupted path, and two scanpaths on the same picture can be matched against each other.
 
@@ -38,7 +39,11 @@ came back, and the analyses that assume one quiet viewing of fixed length (time 
 patterns, recurrence) are greyed out, with the reason shown on hover. The saccade heatmap is greyed out there as
 well, because its smoothing is set in pixels of a photograph that visitors saw from different distances. In the lab
 setting those analyses are available; Visits and Revisits are available there only when participants could move
-back and forth between the pictures (one trial per viewing), and greyed out otherwise.
+back and forth between the pictures (one trial per viewing), and greyed out otherwise. A self-paced lab recording,
+where a key press ended each trial, sits in between: the time series run over the first viewing of each participant
+and turn dashed once a quarter of them had stopped looking, the time filter means the first seconds of each viewing,
+Statistics counts the viewings, and the three analyses that compare whole viewings of a fixed length (saccade
+similarity, scanpath comparison, recurrence) are greyed out.
 
 `creapy` is one of the CReA Lab's eye-tracking tools; the others, and the lab's work with eye-tracking glasses, are
 described on its [Methods and Software](https://crea.univie.ac.at/projects/methods) page.
@@ -92,8 +97,8 @@ beyond the app can continue in Excel, R or Python. **Export This View for All St
 picture into a folder. *Help > The Analyses Explained* describes every measure in plain words, and
 [`docs/QUICKSTART.pdf`](https://github.com/xysLong/creapy/blob/main/docs/QUICKSTART.pdf) is the two-page hand-out.
 
-Lab recordings offer more views: the orientation-aware saccade heatmap and the HeatMatch similarity of saccade
-patterns, and time series of fixation duration, pupil size or coefficient K over the viewing time. Two more,
+Lab recordings offer more views: the orientation-aware saccade heatmap, time series of fixation duration, pupil size
+or coefficient K over the viewing time and, with a fixed viewing time, the HeatMatch similarity of saccade patterns. Two more,
 scanpath comparison (MultiMatch, ScanMatch) and recurrence analysis, appear under *Analysis > Show Advanced
 Analyses*. The app keeps a session log of what you do in it (views, parameters, clicks, dialogs, errors) as a text
 file on your own computer only; *Logging > Save Logs for a Bug Report* packs it for a report, and the *Logging* menu

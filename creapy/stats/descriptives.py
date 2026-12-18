@@ -36,21 +36,25 @@ def fixation_k(dataset_fix):
     return k
 
 
-def participant_table(dataset_fix, dataset_sac=None, mobile=False):
+def participant_table(dataset_fix, dataset_sac=None, mobile=False, visits=False):
     """One row per participant with the fixation descriptives (n_fixations, mean/median duration, spread ...).
 
-    mobile=True is for mobile eye tracking mapped onto snapshots: the trials are the visits of the snapshot, so the
-    table gets n_visits and mean_visit_s, and leaves out what depends on the viewer's distance from the wall
-    (saccade amplitudes and scanpath length in snapshot pixels, coefficient K)."""
+    visits=True adds n_visits (the participant's trials of this stimulus) and mean_visit_s, for recordings where
+    the participants chose how long and how often they looked. mobile=True is for mobile eye tracking mapped onto
+    snapshots: the trials are the visits of the snapshot, so the table gets those two columns too, and leaves out
+    what depends on the viewer's distance from the wall (saccade amplitudes and scanpath length in snapshot pixels,
+    coefficient K)."""
     df_stats = dataset_fix.participant_stats()
-    if mobile:
+    if mobile or visits:
         if dataset_fix.trial_col:
             n_visits = dataset_fix.df.groupby(dataset_fix.subj_index_col, sort=False)[dataset_fix.trial_col].nunique()
         else:
             n_visits = pd.Series(1, index=dataset_fix.subjects)
-        df_stats.insert(1, 'n_visits', df_stats['participant'].astype(object).map(n_visits).astype(int))
+        at = 1 if mobile else df_stats.columns.get_loc('n_fixations') + 1
+        df_stats.insert(at, 'n_visits', df_stats['participant'].astype(object).map(n_visits).astype(int))
         df_stats.insert(df_stats.columns.get_loc('viewing_time_s') + 1, 'mean_visit_s',
                         df_stats['viewing_time_s'] / df_stats['n_visits'])
+    if mobile:
         return df_stats.drop(columns=['scanpath_length_px'])
     if dataset_sac is not None:
         df_sac = dataset_sac.participant_stats()
@@ -60,15 +64,16 @@ def participant_table(dataset_fix, dataset_sac=None, mobile=False):
     return df_stats
 
 
-def participants_over_stimuli(datasets, mobile=False, roster=None):
+def participants_over_stimuli(datasets, mobile=False, roster=None, visits=False):
     """participant_table() of every stimulus in one table: participant x stimulus, with the share of each
     participant's viewing time per stimulus and rank 1 for their longest-viewed stimulus.
 
     `datasets` maps stimulus -> (FixationData, SaccadeData) (see creapy.datasets_by_stimulus); with a `roster` (a
-    list, or a dict stimulus -> participants) those without a fixation on a stimulus get a zero row (looked = False)."""
+    list, or a dict stimulus -> participants) those without a fixation on a stimulus get a zero row (looked = False);
+    `mobile` and `visits` as in participant_table."""
     ls = []
     for stim, (fix, sac) in datasets.items():
-        df_ = participant_table(fix, None if mobile else sac, mobile=mobile)
+        df_ = participant_table(fix, None if mobile else sac, mobile=mobile, visits=visits)
         if roster is not None:
             from creapy.stats.visits import roster_of
             df_ = add_zero_rows(df_, roster_of(roster, stim), ['n_fixations', 'n_visits', 'viewing_time_s',

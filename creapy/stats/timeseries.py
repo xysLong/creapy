@@ -61,6 +61,14 @@ def smoothed_curve(dataset, values, sigma, step=0.05, weights=None):
     return t_new, m, s
 
 
+def still_viewing_until(dataset, share=0.75):
+    """The viewing time (s) up to which at least `share` of the participants were still looking: the (1 - share)
+    quantile of the times their last event ended. Self-paced viewing: beyond it a curve averages fewer, and other,
+    people."""
+    ends = np.asarray(dataset.viewing_ends(), dtype=float)
+    return float(np.quantile(ends, 1. - share)) if len(ends) else float(dataset.t_max)
+
+
 def show_smoothed_curve(ax, dataset, values, sigma, n_std=0.05, color=None, label=None, step=0.05, t_valid=None):
     """Draw smoothed_curve(...) on ax, dashed after t_valid, with a band of n_std standard deviations."""
     t_new, m, s = smoothed_curve(dataset, values, sigma, step=step)

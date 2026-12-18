@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QComboBox, QSlider, QPushButton, QFrame
 
 from creapy.misc.utils import natural_sorted
+import creapy.io.glossary as glossary
 
 ALL_TEXT = "All participants"
 GROUP_PREFIX = "Group: "
@@ -18,7 +19,8 @@ class FilterBar(QFrame):
         self._subjects = []
         self._grouping = None
         self._t_max = 30.
-        self._visit_mode = False  # mobile eye tracking: only the first N seconds of each visit
+        self._visit_mode = False  # self-paced viewing: only the first N seconds of each visit (or viewing)
+        self._unit = 'visit'
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
@@ -87,16 +89,15 @@ class FilterBar(QFrame):
     def set_time_title(self, text):
         self.time_title.setText(text)
 
-    def set_visit_mode(self, on):
+    def set_visit_mode(self, on, unit='visit'):
+        """on: only the first N seconds of each visit are offered; unit 'visit' (snapshots) or 'viewing' (trials)."""
         self._visit_mode = bool(on)
+        self._unit = unit
         self.from_label.setVisible(not on)
         self.from_slider.setVisible(not on)
-        self.time_title.setText("Each visit:" if on else "Time window:")
+        self.time_title.setText(f"Each {unit}:" if on else "Time window:")
         self.to_label.setText("first" if on else "to")
-        self.to_slider.setToolTip(
-            "Only the first seconds of every visit of the snapshot: what visitors look at when they arrive. "
-            "Visits shorter than this count completely. Later windows are not offered, because they would only "
-            "contain the visitors who stayed that long." if on else "")
+        self.to_slider.setToolTip(glossary.FIRST_SECONDS_TIP[unit] if on else "")
         if on and self.from_slider.value() != 0:
             self.from_slider.blockSignals(True)
             self.from_slider.setValue(0)
@@ -109,7 +110,7 @@ class FilterBar(QFrame):
         if t_range is None:
             return None
         t0, t1 = t_range
-        return f"first {t1:.1f} s of each visit" if self._visit_mode else f"{t0:.1f}–{t1:.1f} s"
+        return f"first {t1:.1f} s of each {self._unit}" if self._visit_mode else f"{t0:.1f}–{t1:.1f} s"
 
     def set_time_max(self, t_max):
         self._t_max = max(float(t_max), STEP_S)
@@ -183,7 +184,7 @@ class FilterBar(QFrame):
         t1 = min(self.to_slider.value() * STEP_S, self._t_max)
         if self._visit_mode:
             full = self.to_slider.value() >= self.to_slider.maximum()
-            self.range_label.setText("whole visit" if full else f"{t1:.1f} s")
+            self.range_label.setText(f"whole {self._unit}" if full else f"{t1:.1f} s")
         else:
             self.range_label.setText(f"{t0:.1f} – {t1:.1f} s")
 

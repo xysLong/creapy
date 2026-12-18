@@ -4,7 +4,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 from matplotlib.collections import PolyCollection
-from creapy.misc.utils import natural_sorted, seconds_from_table_time
+from creapy.misc.utils import natural_sorted, seconds_from_table_time, trial_order_values
 
 
 def visit_table(df, mapping):
@@ -50,6 +50,44 @@ def visit_table(df, mapping):
     df_visits = df_visits.reset_index(drop=True)
     df_visits.attrs['clock'] = clock
     return df_visits
+
+
+def trial_lengths(df, mapping):
+    """One row per participant, stimulus and trial: n_fixations, length_s (first fixation start to last fixation
+    end) and encounter (1 = the participant's first trial of that stimulus, by trial order).
+
+    `df` is the whole fixation table of a recording (all stimuli), `mapping` its column mapping; without a trial
+    column every participant has one trial per stimulus."""
+    subj_col, stim_col, trial_col = mapping['subj_index_col'], mapping['stim_col'], mapping.get('trial_col')
+    t = pd.to_numeric(df[mapping['fix_t_col']], errors='coerce')
+    unit = mapping.get('time_unit')
+    t = t / {'s': 1., 'ms': 1e3, 'us': 1e6}[unit] if unit in ('s', 'ms', 'us') else seconds_from_table_time(t)[0]
+    dur = pd.to_numeric(df[mapping['fix_dur_col']], errors='coerce').to_numpy(dtype=float)
+    to_s = 1000. if np.nanmedian(dur) > 5 else 1.
+    df_ = pd.DataFrame({'participant': df[subj_col].to_numpy(), 'stimulus': df[stim_col].astype(str).to_numpy(),
+                        'trial': df[trial_col].to_numpy() if trial_col and trial_col in df.columns else 1,
+                        't': np.asarray(t, dtype=float), 'end': np.asarray(t, dtype=float) + dur / to_s})
+    grouped = df_.groupby(['participant', 'stimulus', 'trial'], sort=False)
+    df_len = grouped.agg(n_fixations=('t', 'size'), t_first=('t', 'min'), t_last=('end', 'max')).reset_index()
+    df_len['length_s'] = (df_len['t_last'] - df_len['t_first']).clip(lower=0.)
+    order = trial_order_values(df_len['trial'])
+    df_len['encounter'] = order.groupby([df_len['participant'], df_len['stimulus']]).rank(method='first').astype(int)
+    return df_len.drop(columns=['t_first', 't_last'])
+
+
+def self_paced_exposure(df, mapping, ratio=1.5):
+    """True when the participants chose their own viewing time: the median over stimuli of the ratio between the
+    upper and the lower quartile of the trial lengths exceeds `ratio`.
+
+    Fixed presentations (every trial as long as the display) stay well under the ratio even when a few recordings
+    end early; self-paced viewing (a key press ends the trial) spreads the lengths over an order of magnitude.
+    False when the table lacks the fixation time or duration column, or no stimulus has two trials."""
+    if mapping.get('fix_t_col') not in df.columns or mapping.get('fix_dur_col') not in df.columns:
+        return False
+    df_len = trial_lengths(df, mapping)
+    spread = df_len.groupby('stimulus')['length_s'].agg(
+        lambda x: x.quantile(.75) / max(x.quantile(.25), 1e-9) if len(x) >= 2 else np.nan).dropna()
+    return bool(len(spread) > 0 and spread.median() > ratio)
 
 
 def trial_order_known(df, mapping):

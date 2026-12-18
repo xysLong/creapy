@@ -2,7 +2,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from creapy.aoi.aoi import AOI
-from creapy.misc.utils import load_stimulus_image, seconds_from_table_time, natural_sorted
+from creapy.misc.utils import load_stimulus_image, seconds_from_table_time, natural_sorted, trial_order_values
 
 
 class StimulusGaze:
@@ -34,7 +34,8 @@ class StimulusGaze:
         else:
             self.t, self.time_unit = seconds_from_table_time(self.df[t_col])
         self.t = pd.Series(np.asarray(self.t, dtype=float), index=self.df.index)
-        self.t_rel = self.t - self.t.groupby(self.subj_index.to_numpy()).transform('min')
+        rel_keys = [self.subj_index.to_numpy()] + ([self.df[self.trial_col].to_numpy()] if self.trial_col else [])
+        self.t_rel = self.t - self.t.groupby(rel_keys).transform('min')
         if self.t.min() > 60.:
             self.t = self.t_rel
 
@@ -70,15 +71,45 @@ class StimulusGaze:
         """Number of distinct participants in the table."""
         return len(self.subjects)
 
-    def subset_rows(self, subjects=None, t_range=None):
-        """Boolean row mask over self.df for a participant selection."""
+    def subset_rows(self, subjects=None, t_range=None, rows=None):
+        """Boolean row mask over self.df for a participant selection, a time window and/or a given row mask."""
         mask = np.ones(len(self.df), dtype=bool)
         if subjects is not None:
             mask &= self.subj_index.isin(list(subjects)).to_numpy()
         if t_range is not None:
             t0, t1 = t_range
             mask &= (self.t.to_numpy() >= t0) & (self.t.to_numpy() <= t1)
+        if rows is not None:
+            mask &= np.asarray(rows, dtype=bool)
         return mask
+
+    def first_encounter_rows(self):
+        """Boolean row mask over self.df: each participant's first trial of this stimulus (every row without a
+        trial column)."""
+        if self.trial_col is None or self.trial_col not in self.df.columns:
+            return np.ones(len(self.df), dtype=bool)
+        trial = trial_order_values(self.df[self.trial_col])
+        first = trial.groupby(self.subj_index.to_numpy()).transform('min')
+        return (trial == first).to_numpy()
+
+    def first_encounters(self):
+        """The dataset reduced to each participant's first trial of this stimulus (see first_encounter_rows); the
+        same object when nobody has a second trial. Cached, and sharing this dataset's areas of interest."""
+        if getattr(self, '_first_encounters', None) is None:
+            rows = self.first_encounter_rows()
+            sub = self if rows.all() else self.subset(rows=rows)
+            sub.areas_of_interest = self.areas_of_interest
+            self._first_encounters = sub
+        return self._first_encounters
+
+    def event_duration_s(self):
+        """Duration of every event in seconds, aligned with self.df (zero for events without a duration)."""
+        return pd.Series(0., index=self.df.index)
+
+    def viewing_ends(self):
+        """Viewing time (s) at which each participant's last event ended, as a Series per participant."""
+        end = self.t + self.event_duration_s()
+        return end.groupby(self.subj_index.to_numpy()).max()
 
     def plot_setup(self, ax, include_stimulus=True, bw=False, stimulus_alpha=1.):
         """Draw the stimulus into ax as the background of a gaze plot: image pixel coordinates, y pointing down."""

@@ -1,17 +1,30 @@
 import os
 import re
 import numpy as np
+import pandas as pd
 from PIL import Image
 
 
 def natural_key(value):
     """Sort key that orders embedded numbers numerically ('vp2' before 'vp11'); letters compare lower-case."""
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r'(\d+)', str(value))]
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r'(\d+)', str(value))] + [str(value)]
 
 
 def natural_sorted(values):
     """sorted() with natural_key, so 'vp2' comes before 'vp11'."""
     return sorted(values, key=natural_key)
+
+
+def trial_order_values(trial):
+    """Sortable numbers for a trial column: the numbers themselves, else the natural-sort rank of the labels;
+    missing values last."""
+    trial = pd.Series(trial)
+    num = pd.to_numeric(trial, errors='coerce')
+    if (num.notna() | trial.isna()).all():
+        return num.fillna(np.inf).astype(float)
+    labels = [None if pd.isna(v) else str(v) for v in trial]
+    rank = {label: i for i, label in enumerate(natural_sorted({label for label in labels if label is not None}))}
+    return pd.Series([np.inf if label is None else rank[label] for label in labels], index=trial.index, dtype=float)
 
 
 MAX_IMAGE_SIDE = 2400

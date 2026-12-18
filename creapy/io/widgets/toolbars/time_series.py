@@ -50,9 +50,7 @@ class TimeSeriesToolbar(QWidget):
         self.curve_selector.currentIndexChanged.connect(self.update_labels_and_run)
         top_layout.addWidget(self.curve_selector)
 
-        self.hint = utils.add_hint(top_layout, "Mean over participants (each weighted equally) smoothed along the "
-                                               "viewing time; the dashed tail marks the last 5 s where fewer data "
-                                               "remain. K &gt; 0 = focal, K &lt; 0 = ambient (Krejtz et al. 2016).")
+        self.hint = utils.add_hint(top_layout, glossary.TIME_SERIES_HINT)
 
         self.display_label = QLabel("Display:")
         top_layout.addWidget(self.display_label)
@@ -102,6 +100,9 @@ class TimeSeriesToolbar(QWidget):
         """availability: curve name -> (bool, reason) for the curves that depend on the imported columns."""
         for name, (ok, reason) in availability.items():
             utils.set_combo_item_enabled(self.curve_selector, name, ok, reason)
+
+    def set_self_paced(self, on):
+        self.hint.setText(glossary.TIME_SERIES_HINT_SELF_PACED if on else glossary.TIME_SERIES_HINT)
 
     def set_advanced(self, shown):
         allowed = self.AVAILABLE_DISPLAY if shown else self.AVAILABLE_DISPLAY[:1]

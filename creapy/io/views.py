@@ -6,7 +6,7 @@ import matplotlib.patches as patches
 
 import creapy
 from creapy.stats import participant_table, group_comparison, show_group_boxplot, participants_over_stimuli
-from creapy.stats.timeseries import value_series, show_smoothed_curve, split_by_group
+from creapy.stats.timeseries import value_series, show_smoothed_curve, split_by_group, still_viewing_until
 from creapy.stats.recurrence import participant_rqa, show_recurrence_plot, default_radius
 from creapy.stats.spectrum import (participant_periodogram, default_frequencies, show_periodogram, resample_regular,
                                    morlet_scalogram, show_scalogram, dominant_period)
@@ -124,8 +124,9 @@ def draw_aoi(fix, sac, params, ctx, fig, ax):
                         + (f"; dwell_share_of_reference = share of the time inside '{ref}'" if ref else "")
                         + "; dwell_per_area = dwell_share divided by the area's share of the image; "
                         "time_to_first_fixation in s; n_visits = runs of consecutive fixations inside; revisits = "
-                        "n_visits - 1, runs after the first on this stimulus (a look elsewhere on the picture in "
-                        "between); mean_within_saccade_px = mean jump between two fixations inside; hit = fixated at all"
+                        "runs after the first on this stimulus (a look elsewhere on the picture in between; 0 for an "
+                        "area never looked at); mean_within_saccade_px = mean jump between two fixations inside; hit = "
+                        "fixated at all"
                         + ("; looked = False: no fixation on this stimulus at all." if ctx.get('roster') else "."))
     if display == 'Sequences (table)':
         df_runs = aoi_run_sequences(fix, names=names, min_run_s=params.get('min_run_s', 0.),
@@ -363,8 +364,10 @@ def draw_visits(fix, sac, params, ctx, fig, ax):
             return df_sum, (f"One row per {unit}{suffix}: n_looked / share_looked = participants with a fixation on it"
                             + (" (of every participant of the dataset)" if roster else "")
                             + "; dwell_median / dwell_mean in s over everyone, *_looked over those who looked; "
-                            "n_revisits_mean / share_revisited = episodes after the first (the view Revisits counts "
-                            "returns, which need another stimulus in between), need the recording clock; n_rank_1 = for how many "
+                            "n_revisits_mean = mean number of episodes after the first per participant, "
+                            "share_revisited = share of participants with such a later episode (the view Revisits "
+                            "counts returns, which need another stimulus in between); both need the recording clock; "
+                            "n_rank_1 = for how many "
                             f"participants this was the longest-looked {unit}; share_of_total_dwell = its share of "
                             f"all fixation time on the listed {units}.{area_note}")
         return with_group(df_tot), (f"One row per participant and {unit}{suffix}. dwell_s = total fixation time; "
@@ -476,6 +479,17 @@ def draw_time_series(fix, sac, params, ctx, fig, ax):
     curve, sigma, n_std = params['curve'], params['sigma'], params['n_std']
     display = params.get('display', 'Curve over time')
     series = group_series(fix, sac, dict(ctx, per_group=params.get('per_group', True)))
+    self_paced = bool(ctx.get('self_paced'))
+    t_valid, cut_by_viewers = None, False
+    if self_paced:   # the participants chose their viewing time: first viewing each, solid while 3 of 4 still look
+        fix = fix.first_encounters()
+        sac = sac.first_encounters() if sac is not None else None
+        series = [(label, f.first_encounters(), s.first_encounters() if s is not None else None) for label, f, s in series]
+        t_valid = still_viewing_until(fix, share=0.75)
+        t_range = ctx.get('t_range')
+        cut_by_viewers = t_range is None or t_valid < t_range[1] - 1e-9
+        if not cut_by_viewers:
+            t_valid = t_range[1]   # the filter cut the viewings before a quarter of the viewers had stopped
     palette = plt.get_cmap('tab10')
     table = None
     if display == 'Curve over time':
@@ -486,16 +500,19 @@ def draw_time_series(fix, sac, params, ctx, fig, ax):
                     fix_.set_bottom_up_aoi()
                     if ctx.get('on_default_aoi'):
                         ctx['on_default_aoi'](fix_)
-                fix_.make_aoi_percentage_curve(None, ax, sigma=sigma, n_std=n_std, color=color if label else None)
+                fix_.make_aoi_percentage_curve(None, ax, sigma=sigma, n_std=n_std, color=color if label else None,
+                                               t_valid=t_valid)
                 ax.set_ylabel("Share of fixations inside the AOIs")
             else:
                 data, values, ylabel = curve_values(fix_, sac_, curve)
-                show_smoothed_curve(ax, data, values, sigma, n_std, color, label)
+                show_smoothed_curve(ax, data, values, sigma, n_std, color, label, t_valid=t_valid)
                 ax.set_ylabel(ylabel)
                 if curve == 'Ambient–Focal (K)':
                     ax.axhline(0, color='#888888', lw=0.8, ls=':')
-        ax.set_xlabel("Viewing time (s)")
-        title_with_note(ax, f"{curve} · {fix.n_subjects()} participants", ctx)
+        ax.set_xlabel("Viewing time (s)" + (f" · dashed from {t_valid:.1f} s, when a quarter had stopped looking"
+                                           if self_paced and cut_by_viewers else ""))
+        title_with_note(ax, f"{curve} · {fix.n_subjects()} participants" + (" · first viewing each" if self_paced else ""),
+                        ctx)
     elif display == 'Periodogram':
         if curve == 'Fixations in AOIs':
             raise Hint("The periodogram needs a per-fixation value: choose fixation duration, saccade amplitude, "
@@ -511,7 +528,8 @@ def draw_time_series(fix, sac, params, ctx, fig, ax):
                 df_dom.insert(1, 'group', label)
             ls.append(df_dom)
         ax.set_ylabel("Normalised Lomb–Scargle power")
-        title_with_note(ax, f"Rhythm in {curve.lower()} · {fix.n_subjects()} participants", ctx)
+        title_with_note(ax, f"Rhythm in {curve.lower()} · {fix.n_subjects()} participants"
+                        + (" · first viewing each" if self_paced else ""), ctx)
         table = pd.concat(ls, ignore_index=True)
     else:
         if curve == 'Fixations in AOIs':
@@ -527,7 +545,8 @@ def draw_time_series(fix, sac, params, ctx, fig, ax):
         mesh = show_scalogram(ax, t_new, freqs, power)
         fig.colorbar(mesh, ax=ax, fraction=0.046, pad=0.04, label="wavelet power")
         ax.set_xlabel("Viewing time (s)")
-        title_with_note(ax, f"Time–frequency map of {curve.lower()} (mean curve) · {fix.n_subjects()} participants", ctx)
+        title_with_note(ax, f"Time–frequency map of {curve.lower()} (mean curve) · {fix.n_subjects()} participants"
+                        + (" · first viewing each" if self_paced else ""), ctx)
     if len(series) > 1 and display != 'Scalogram':
         ax.legend(title="Group")
     fig.tight_layout()
@@ -693,7 +712,7 @@ def prepare_statistics(fix, sac, params, ctx, progress):
 
 def participant_rows(fix, sac, ctx):
     mobile = ctx.get('setting') == 'mobile'
-    df_stats = participant_table(fix, None if mobile else sac, mobile=mobile)
+    df_stats = participant_table(fix, None if mobile else sac, mobile=mobile, visits=bool(ctx.get('self_paced')))
     if ctx.get('roster'):
         df_stats = add_zero_rows(df_stats, ctx['roster'], ['n_fixations', 'n_visits', 'viewing_time_s',
                                                            'total_fixation_duration', 'n_saccades'])
@@ -725,6 +744,11 @@ def draw_statistics(fix, sac, params, ctx, fig, ax):
             return df_stats, (f"<b>{stim}</b>: one row per participant{suffix}. n_visits = separate visits of this "
                               f"snapshot; viewing_time_s = time on the snapshot summed over the visits; durations in "
                               f"{fix.dur_unit}; positions and spread in snapshot pixels.")
+        if ctx.get('self_paced'):
+            return df_stats, (f"<b>{stim}</b>: one row per participant{suffix}. n_visits = separate viewings "
+                              f"(trials) of this picture; viewing_time_s = time on it summed over the viewings. The "
+                              f"participants chose that time, so counts and totals grow with it, while means and "
+                              f"shares do not. Durations in {fix.dur_unit}, distances in pixels.")
         return df_stats, (f"<b>{stim}</b>: one row per participant{suffix}. Durations in {fix.dur_unit}, "
                           "distances in pixels.")
     if display == 'Group comparison (table)':
@@ -739,7 +763,9 @@ def draw_statistics(fix, sac, params, ctx, fig, ax):
         df_aoi = aoi_table(fix, ctx)
         return df_aoi, (f"<b>{stim}</b>: participant × area{suffix}. dwell_time in {fix.dur_unit}; "
                         "time_to_first_fixation in s from the participant's first fixation"
-                        + (" (visits counted one after another)" if mobile else "") + "; hit = fixated at all.")
+                        + (" (visits counted one after another)" if mobile else "") + "; n_visits = runs of "
+                        "consecutive fixations inside; revisits = runs after the first on this stimulus (0 for an area "
+                        "never looked at); hit = fixated at all.")
     if not grouping:
         raise Hint("Assign participants to groups first (Analysis > Assign Participants to Groups).")
     measure = params['measure'] if params['measure'] in measures else measures[0]
@@ -785,17 +811,24 @@ def statistics_over_stimuli(display, ctx, suffix):
                                 + ("; looked = False: no fixation on that stimulus (zeros for the participants of "
                                    "that stimulus's condition when groups or the snapshot names tell it, else for "
                                    "everyone)." if roster else "."))
-    df_all = participants_over_stimuli(fixes, mobile=mobile, roster=ctx.get('roster_of') if roster else None)
+    visits = mobile or bool(ctx.get('self_paced'))
+    df_all = participants_over_stimuli(fixes, mobile=mobile, roster=ctx.get('roster_of') if roster else None,
+                                       visits=visits)
     dwell_col = 'viewing_time_s'
+    visit_note = (" n_visits = separate " + ("visits of the snapshot" if mobile else "viewings (trials) of the picture")
+                  + f", mean_visit_s = {dwell_col} per visit." if visits else "")
     if display == 'All stimuli: participants (table)':
         return finish(df_all), (f"One row per participant and stimulus{suffix}. {dwell_col} is the viewing time the "
                                 "shares and ranks use: share_of_total = share of the participant's time over all "
                                 "stimuli, rank 1 = their longest-viewed stimulus"
-                                + ("; looked = False: no fixation on that stimulus (zeros)." if roster else "."))
+                                + ("; looked = False: no fixation on that stimulus (zeros)." if roster else ".")
+                                + visit_note)
     df_sum = unit_summary(finish(df_all), dwell_col=dwell_col)
     return df_sum, (f"One row per stimulus{suffix}: n_looked / share_looked = participants with a fixation on it"
                     + (" (of every participant of the dataset)" if roster else "") + f"; dwell_* = {dwell_col} over "
-                    "everyone, *_looked over those who looked; n_rank_1 = for how many participants this was the "
+                    "everyone, *_looked over those who looked"
+                    + ("; n_visits_mean = mean n_visits per participant" if visits else "")
+                    + "; n_rank_1 = for how many participants this was the "
                     "longest-viewed stimulus; share_of_total_dwell = its share of all viewing time in the dataset.")
 
 

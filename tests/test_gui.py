@@ -942,6 +942,105 @@ def test_opening_a_lab_dataset_renders_the_selected_view(qapp, silent_boxes):
     assert runs == ["Fixation Heatmap", "Fixation Heatmap"]
 
 
+def test_self_paced_lab_recording_restricts_the_whole_viewing_analyses(qapp, silent_boxes, tmp_path, monkeypatch):
+    from PIL import Image
+    from tests.test_visits import self_paced_lab_table, lab_table, SELF_PACED_PLAN
+    from creapy.stats.timeseries import still_viewing_until
+    df, mapping = self_paced_lab_table(SELF_PACED_PLAN)
+    for img in ['A', 'B', 'C']:
+        Image.new('RGB', (200, 100), (90, 90, 90)).save(tmp_path / f"{img}.png")
+    df['image'] = df['image'] + '.png'
+    table = tmp_path / "fixations.csv"
+    df.to_csv(table, index=False)
+
+    class AcceptLabMapping(AcceptMapping):
+        def get_mapping(self):
+            return mapping
+
+    monkeypatch.setattr(gui, 'ColumnMappingDialog', AcceptLabMapping)
+    monkeypatch.setattr(gui.QFileDialog, 'getExistingDirectory', lambda *a, **k: str(tmp_path))
+    w = gui.MainWindow(synchronous=True)
+    w.import_dataset(True, path=str(table))
+    assert w.setting == 'lab' and w.self_paced and w.repeats and w.self_paced_lab() and w.free_viewing()
+    assert 'self-paced' in w.status_setting.text() and 'first viewing' in w.status_setting.toolTip()
+    assert w.filter_bar.time_title.text() == "Each viewing:" and not w.filter_bar.from_slider.isVisible()
+    for name in w.EXPOSURE_VIEWS:
+        item = w.left_toolbar.item(w.VIEWS.index(name))
+        assert not (item.flags() & Qt.ItemIsEnabled) and 'self-paced viewing' in item.toolTip(), name
+    assert w.view_available("Time Series") and 'Self-paced viewing' in w.left_toolbar.item(w.VIEWS.index("Time Series")).toolTip()
+    assert 'first viewing' in w.time_series_toolbar.hint.text()
+    path_a = next(p for p in w.stim_dfs if w.stimulus_name(p) in ('A', 'A.png'))
+    fix, sac = w.base_datasets(path_a)
+    first = fix.first_encounters()
+    assert fix.n_subjects() == 3 and len(fix.df) == 72 and len(first.df) == 70   # P1's return (2 fixations) left out
+    assert set(first.df['TRIAL_INDEX']) == {1, 3} and sac.first_encounters().n_subjects() == 3
+    assert first is fix.first_encounters() and first.areas_of_interest is fix.areas_of_interest   # cached, shared areas
+    assert np.isclose(still_viewing_until(first, share=0.75), 1.5 + 0.5 * (7.5 - 1.5))   # ends at 12.0, 1.5, 7.5 s
+    w.left_toolbar.setCurrentRow(w.VIEWS.index("Time Series"))
+    w.on_stimulus_selected(path_a)
+    for curve in ["Fixation Duration", "Ambient–Focal (K)", "Fixations in AOIs"]:
+        w.time_series_toolbar.curve_selector.setCurrentText(curve)
+        w.run_time_series()
+        ax = w.painter.current_fig.axes[0]
+        assert 'first viewing each' in ax.get_title(loc='left') and 'dashed from 4.5 s' in ax.get_xlabel(), curve
+        assert any(line.get_linestyle() == '--' for line in ax.get_lines()), curve
+    w.filter_bar.to_slider.setValue(2)   # first 1 s of each viewing: nothing to dash, the label says nothing
+    assert w.filter_bar.describe() == "first 1.0 s of each viewing"
+    w.time_series_toolbar.curve_selector.setCurrentText("Fixation Duration")
+    w.run_time_series()
+    ax = w.painter.current_fig.axes[0]
+    assert ax.get_xlabel() == 'Viewing time (s)' and 'first viewing each' in ax.get_title(loc='left')
+    assert w.setting_actions['lab'].text() == w.status_setting.text()
+    w.filter_bar.reset()
+    w.left_toolbar.setCurrentRow(w.VIEWS.index("Statistics"))
+    w.stats_toolbar.display_selector.setCurrentText('Participants (table)')
+    w.run_statistics()
+    t = w.current_table.set_index('participant')
+    assert t.loc['P1', 'n_visits'] == 2 and t.loc['P2', 'n_visits'] == 1 and 'coefficient_K' in t.columns
+    assert np.isclose(t.loc['P1', 'mean_visit_s'], t.loc['P1', 'viewing_time_s'] / 2)
+    assert 'chose that time' in w.table_view.caption.text()
+    w.stats_toolbar.display_selector.setCurrentText('All stimuli: participants (table)')
+    w.run_statistics()
+    assert 'n_visits' in w.current_table.columns
+    project = tmp_path / 'self_paced.creapy.json'   # a project saved on a now greyed view opens on the first view
+    monkeypatch.setattr(gui.QFileDialog, 'getSaveFileName', lambda *a, **k: (str(project), ''))
+    w.save_project()
+    state = json.loads(project.read_text())
+    state['view'] = 'Saccade Similarity'
+    project.write_text(json.dumps(state))
+    w3 = gui.MainWindow(synchronous=True)
+    w3.open_project(str(project))
+    assert w3.self_paced and w3.current_view_name() == w3.VIEWS[0]
+    w3.close()
+    assert [s for s in silent_boxes if s[0] in ('critical', 'warning')] == []
+    df_abs = df.copy()   # absolute recording times: every trial starts at zero on the viewing axis
+    offsets = {('P1', 1): 1000000, ('P1', 2): 1030000, ('P1', 3): 1040000, ('P1', 4): 1050000,
+               ('P2', 1): 2000000, ('P2', 2): 2010000, ('P2', 3): 2030000,
+               ('P3', 1): 3000000, ('P3', 2): 3020000, ('P3', 3): 3030000, ('P3', 4): 3045000}
+    df_abs['CURRENT_FIX_START'] += [offsets[(s, k)] for s, k in zip(df_abs['RECORDING_SESSION_LABEL'], df_abs['TRIAL_INDEX'])]
+    df_abs.to_csv(table, index=False)
+    mapping['time_unit'] = 'ms'   # as the EyeLink import declares it
+    w4 = gui.MainWindow(synchronous=True)
+    w4.import_dataset(True, path=str(table))
+    fix4, _ = w4.base_datasets(next(p for p in w4.stim_dfs if w4.stimulus_name(p) in ('A', 'A.png')))
+    assert w4.self_paced and np.isclose(fix4.t.groupby([fix4.subj_index.to_numpy(), fix4.df['TRIAL_INDEX'].to_numpy()]).min(), 0.0).all()
+    sub = fix4.subset(t_range=(0, 1.0))
+    assert set(sub.df['TRIAL_INDEX']) == {1, 3} and sub.n_subjects() == 3   # P1's return is inside the first second too
+    w4.close()
+    df_fixed, mapping = lab_table({'P1': ['A', 'B', 'A', 'C'], 'P2': ['A', 'B', 'C'], 'P3': ['C', 'B', 'A', 'B']})
+    df_fixed['image'] = df_fixed['image'] + '.png'
+    df_fixed.to_csv(table, index=False)
+    w2 = gui.MainWindow(synchronous=True)
+    w2.import_dataset(True, path=str(table))
+    assert w2.repeats and not w2.self_paced and w2.status_setting.text() == w2.SETTINGS['lab']
+    assert w2.filter_bar.time_title.text() == "Time window:"
+    for name in w2.EXPOSURE_VIEWS:
+        assert w2.left_toolbar.item(w2.VIEWS.index(name)).flags() & Qt.ItemIsEnabled, name
+    w2.left_toolbar.setCurrentRow(w2.VIEWS.index("Time Series"))
+    w2.run_time_series()
+    assert 'first viewing' not in w2.painter.current_fig.axes[0].get_title(loc='left')
+
+
 def test_lab_trials_that_repeat_a_stimulus_get_visits_and_revisits(qapp, silent_boxes, tmp_path, monkeypatch):
     from PIL import Image
     from tests.test_visits import lab_table

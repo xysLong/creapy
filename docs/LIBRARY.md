@@ -106,7 +106,11 @@ Shared base of FixationData and SaccadeData: one stimulus image plus the gaze ev
 
 - `StimulusGaze(df_stim, path_to_stim, subj_index_col, t_col, v_col, t_min=0, t_max=None, interpolation_grid=(100, 100), interpolation_step=0.01, sigma=5, trial_col=None, img=None, scale=1.0, time_unit=None)`: Initialize self. See help(type(self)) for accurate signature.
 - `.n_subjects()`: Number of distinct participants in the table.
-- `.subset_rows(subjects=None, t_range=None)`: Boolean row mask over self.df for a participant selection.
+- `.subset_rows(subjects=None, t_range=None, rows=None)`: Boolean row mask over self.df for a participant selection, a time window and/or a given row mask.
+- `.first_encounter_rows()`: Boolean row mask over self.df: each participant's first trial of this stimulus (every row without a trial column).
+- `.first_encounters()`: The dataset reduced to each participant's first trial of this stimulus (see first_encounter_rows); the same object when nobody has a second trial. Cached, and sharing this dataset's areas of interest.
+- `.event_duration_s()`: Duration of every event in seconds, aligned with self.df (zero for events without a duration).
+- `.viewing_ends()`: Viewing time (s) at which each participant's last event ended, as a Series per participant.
 - `.plot_setup(ax, include_stimulus=True, bw=False, stimulus_alpha=1.0)`: Draw the stimulus into ax as the background of a gaze plot: image pixel coordinates, y pointing down.
 - `.make_v_curve_by_time(ax0, ax1, interpolation_step=0.01, sigma=5, n_std=0.05, t_valid=None, color=None, label=None)`: Plot the value (fixation duration or saccade amplitude) over viewing time into ax1.
 - `.set_top_down_aoi(name, geom)`: Register a hand-drawn area of interest under `name`: geom is a shapely polygon in image array pixels.
@@ -126,7 +130,8 @@ Fixations of all participants on one stimulus image.
 
 
 - `FixationData(df_stim, path_to_stim, fix_x_col, fix_y_col, fix_t_col, fix_dur_col, subj_index_col, interpolation_grid=(100, 100), bw_method=0.1, num_levels=20, t_min=0, t_max=None, interpolation_step=0.01, sigma=5, trial_col=None, pupil_col=None, img=None, scale=1.0, normalized_xy=False, time_unit=None, max_gap=None, image_scale=None, **kwargs)`: Initialize self. See help(type(self)) for accurate signature.
-- `.subset(subjects=None, t_range=None)`: A new FixationData with only the selected participants.
+- `.event_duration_s()`: Duration of every fixation in seconds, aligned with self.df.
+- `.subset(subjects=None, t_range=None, rows=None)`: A new FixationData with only the selected participants, time window and/or rows (a boolean mask).
 - `.segments(max_gap='dataset')`: Id of the unbroken stretch of viewing each fixation belongs to (aligned with self.df). A new stretch starts with every participant and trial and, when max_gap (s) is set, wherever the time between the end of one fixation and the start of the next exceeds it: in mobile eye tracking mapped onto snapshots, that is where the gaze left the snapshot. 'dataset' uses self.max_gap.
 - `.viewing_clock()`: Seconds since each participant's first fixation, with the trials laid end to end. Each trial (in mobile eye tracking: each visit of the snapshot) starts where the previous one ended, so repeated visits never overlap in time. With one trial per participant this is simply t - first t.
 - `.heatmap_kernel_sd(bw_method=0.1)`: SD (image px) of the heatmap's round kernel: bw_method times the geometric mean of the fixations' SDs.
@@ -140,7 +145,7 @@ Fixations of all participants on one stimulus image.
 - `.aoi_area_share(name)`: Area of the AOI as a share of the stimulus image (label areas: from the export's size, else NaN).
 - `.set_label_aois(column, names=None, sizes=None, strip_suffix=True, stimulus=None)`: Register one LabelAOI per label found in `column` (e.g. the Pro Lab AOI hits); returns the names added. A condition suffix shared by every label on this stimulus (_c1, _c2 ...) is dropped from the names when strip_suffix is set; `sizes` maps original labels to their area in pixels of the original medium, either flat or per stimulus as load_prolab_intervals gives it (then `stimulus`, else the table's stimulus, picks).
 - `.set_bottom_up_aoi(bw_method=0.1, num_levels=20, from_level=1)`: Data-driven AOI: the hot spots of the heatmap above a contour level.
-- `.make_aoi_percentage_curve(ax0, ax1, interpolation_step=0.01, sigma=5, n_std=0.05, color=None, names=None)`: Plot into ax1 how the share of fixation time inside each AOI evolves over viewing time.
+- `.make_aoi_percentage_curve(ax0, ax1, interpolation_step=0.01, sigma=5, n_std=0.05, color=None, names=None, t_valid=None)`: Plot into ax1 how the share of fixation time inside each AOI evolves over viewing time (dashed after t_valid, when given).
 - `.aoi_metrics(names=None, reference=None)`: The classic AOI table, one row per participant x AOI (all AOIs, or the given `names`). dwell_share is the share of the participant's fixation time on this stimulus; with `reference` (the name of an area, say the painting) dwell_share_of_reference relates it to the time inside that area instead. dwell_per_area divides dwell_share by the area's share of the image (attention per area); hit says whether the area was fixated at all; n_visits counts runs of consecutive fixations inside.
 - `.participant_stats()`: One row per participant with the usual descriptives.
 - `.compute_scanpath_similarity(method='multimatch', verbose=True, progress=None, **kwargs)`: Pairwise scanpath similarity between all participants: 'multimatch', 'scanmatch' or 'cross_recurrence'.
@@ -161,7 +166,7 @@ Saccades of all participants on one stimulus image, each a line from (x0, y0) to
 
 
 - `SaccadeData(df_stim, path_to_stim, sac_x0_col, sac_y0_col, sac_x1_col, sac_y1_col, sac_t_col, sac_amp_col, subj_index_col, t_min=0, t_max=None, interpolation_grid=(200, 200), interpolation_step=0.01, sigma=5, trial_col=None, img=None, scale=1.0, normalized_xy=False, time_unit=None, **kwargs)`: Initialize self. See help(type(self)) for accurate signature.
-- `.subset(subjects=None, t_range=None)`: A new SaccadeData with only the selected participants and/or time window.
+- `.subset(subjects=None, t_range=None, rows=None)`: A new SaccadeData with only the selected participants, time window and/or rows (a boolean mask).
 - `.participant_stats()`: One row per participant.
 - `.visualize_scanpaths(ax, color=(1, 1, 0), alpha=1.0, width=1, ooi=None, stimulus_alpha=1.0, grayscale=False)`: Draw every saccade as an arrow over the stimulus in ax (one quiver call).
 - `.make_heatmap(ax, alpha, sigma, cmap='coolwarm', ooi=90, quantile=0.8, degree=2, stimulus_alpha=1, grayscale=False)`: HeatMatch orientation heatmap (Long et al. 2026) over the stimulus in ax.
@@ -239,8 +244,8 @@ per-participant table, coefficient K, group comparison, group boxplot
 - `coefficient_k(fix_dur, next_sac_amp, subj)`: Ambient-focal coefficient K (Krejtz et al. 2016) per fixation.
 - `next_saccade_amplitude(dataset_fix)`: Amplitude in image pixels of the saccade that follows each fixation.
 - `fixation_k(dataset_fix)`: Per-fixation coefficient K (see coefficient_k) aligned with dataset_fix.df, from the fixation table alone.
-- `participant_table(dataset_fix, dataset_sac=None, mobile=False)`: One row per participant with the fixation descriptives (n_fixations, mean/median duration, spread ...). mobile=True is for mobile eye tracking mapped onto snapshots: the trials are the visits of the snapshot, so the table gets n_visits and mean_visit_s, and leaves out what depends on the viewer's distance from the wall (saccade amplitudes and scanpath length in snapshot pixels, coefficient K).
-- `participants_over_stimuli(datasets, mobile=False, roster=None)`: participant_table() of every stimulus in one table: participant x stimulus, with the share of each participant's viewing time per stimulus and rank 1 for their longest-viewed stimulus. `datasets` maps stimulus -> (FixationData, SaccadeData) (see creapy.datasets_by_stimulus); with a `roster` (a list, or a dict stimulus -> participants) those without a fixation on a stimulus get a zero row (looked = False).
+- `participant_table(dataset_fix, dataset_sac=None, mobile=False, visits=False)`: One row per participant with the fixation descriptives (n_fixations, mean/median duration, spread ...). visits=True adds n_visits (the participant's trials of this stimulus) and mean_visit_s, for recordings where the participants chose how long and how often they looked. mobile=True is for mobile eye tracking mapped onto snapshots: the trials are the visits of the snapshot, so the table gets those two columns too, and leaves out what depends on the viewer's distance from the wall (saccade amplitudes and scanpath length in snapshot pixels, coefficient K).
+- `participants_over_stimuli(datasets, mobile=False, roster=None, visits=False)`: participant_table() of every stimulus in one table: participant x stimulus, with the share of each participant's viewing time per stimulus and rank 1 for their longest-viewed stimulus. `datasets` maps stimulus -> (FixationData, SaccadeData) (see creapy.datasets_by_stimulus); with a `roster` (a list, or a dict stimulus -> participants) those without a fixation on a stimulus get a zero row (looked = False); `mobile` and `visits` as in participant_table.
 - `add_zero_rows(df_table, roster, zero_columns, per=None)`: Append a row per participant of `roster` missing from df_table, with 0 in zero_columns and NaN elsewhere. The column `looked` (True / False) says whether the participant appears in the data; `per` names a column such as 'aoi' whose values are repeated for every missing participant (one zero row per area).
 - `group_comparison(df_stats, grouping=None, columns=None, group_col='group', pairwise=False)`: Per measure: n, mean, SD and median per group, plus the fitting test with an effect size. `grouping` maps participant -> group; without it the table's `group_col` is used (so a table with one row per participant and area can be compared area against area). Two groups: Welch t and Mann-Whitney U with Cohen's d, the rank-biserial r and a 95 % CI of the mean difference; when both groups hold exactly the same participants (two areas, two time windows) the paired t-test and Wilcoxon are used instead, with Cohen's dz. Three or more groups: one-way ANOVA and Kruskal-Wallis; pairwise=True adds one row per pair of groups.
 - `safe_test(test, *samples, **kwargs)`: (statistic, p) of a scipy test, or (NaN, NaN) where the data leave it undefined (constant values, no pairs).
@@ -252,6 +257,8 @@ per-participant table, coefficient K, group comparison, group boxplot
 visits of snapshots, pictures or areas: tables, episodes, totals, session summary, timeline, returns
 
 - `visit_table(df, mapping)`: One row per participant, stimulus and visit (trial): fixations, dwell_s and, with a clock, start and end (s). `df` is the whole fixation table of a recording (all stimuli), `mapping` its column mapping. Without a trial column every participant has one visit per stimulus. t_start_s / t_end_s sit on the recording clock when the table carries t_abs (see creapy.formats.tobii.attach_intervals). Without t_abs, a trial column that numbers each participant's viewings across all stimuli (EyeLink's TRIAL_INDEX; see trial_order_known) gives the order instead: the visits are laid end to end in trial order, each as long as its fixations span, so the pauses between them are not counted (clock_kind 'trials'). Otherwise the times are NaN. order is the rank of the visit in the participant's recording.
+- `trial_lengths(df, mapping)`: One row per participant, stimulus and trial: n_fixations, length_s (first fixation start to last fixation end) and encounter (1 = the participant's first trial of that stimulus, by trial order). `df` is the whole fixation table of a recording (all stimuli), `mapping` its column mapping; without a trial column every participant has one trial per stimulus.
+- `self_paced_exposure(df, mapping, ratio=1.5)`: True when the participants chose their own viewing time: the median over stimuli of the ratio between the upper and the lower quartile of the trial lengths exceeds `ratio`. Fixed presentations (every trial as long as the display) stay well under the ratio even when a few recordings end early; self-paced viewing (a key press ends the trial) spreads the lengths over an order of magnitude. False when the table lacks the fixation time or duration column, or no stimulus has two trials.
 - `trial_order_known(df, mapping)`: True when the trial column counts each participant's viewings across all stimuli, so trial order = visit order. EyeLink reports number the trials of a session (TRIAL_INDEX 1, 2, 3 ... whatever the picture); a Pro Lab event export restarts its Interval with every snapshot, so there the same number names visits of different stimuli and the order across stimuli stays unknown.
 - `has_clock(df_visits)`: True when the visits carry start times (recording clock, or trials laid end to end; see clock_kind).
 - `clock_kind(df_visits)`: 'recording' (t_abs from the AOI-based export), 'trials' (visits laid end to end in trial order) or None.
@@ -278,6 +285,7 @@ smoothed curves of a measure over viewing time, per group
 - `measure_key(name)`: 'fixation_duration' or the GUI label 'Fixation Duration' -> 'fixation_duration'; ValueError otherwise.
 - `value_series(fix, sac, measure)`: The raw per-event values of one measure: returns (dataset, values, y label).
 - `smoothed_curve(dataset, values, sigma, step=0.05, weights=None)`: Gaussian-smoothed mean of `values` over viewing time: returns (t, mean, std) on a regular grid.
+- `still_viewing_until(dataset, share=0.75)`: The viewing time (s) up to which at least `share` of the participants were still looking: the (1 - share) quantile of the times their last event ended. Self-paced viewing: beyond it a curve averages fewer, and other, people.
 - `show_smoothed_curve(ax, dataset, values, sigma, n_std=0.05, color=None, label=None, step=0.05, t_valid=None)`: Draw smoothed_curve(...) on ax, dashed after t_valid, with a band of n_std standard deviations.
 - `show_measure_curve(fix, sac, measure, sigma=2.0, n_std=0.05, ax=None, color=None, label=None, step=0.05)`: One call for a whole Time Series curve: value_series + show_smoothed_curve with axis labels.
 - `split_by_group(fix, sac, grouping)`: [(group name, fix subset, sac subset)] for the participants of every group, groups in natural order.
@@ -405,6 +413,7 @@ natural sorting, image loading, time units, finding stimulus images
 
 - `natural_key(value)`: Sort key that orders embedded numbers numerically ('vp2' before 'vp11'); letters compare lower-case.
 - `natural_sorted(values)`: sorted() with natural_key, so 'vp2' comes before 'vp11'.
+- `trial_order_values(trial)`: Sortable numbers for a trial column: the numbers themselves, else the natural-sort rank of the labels; missing values last.
 - `load_stimulus_image(path, max_side=2400)`: Any image Pillow can open -> (uint8 RGB array, scale).
 - `seconds_from_table_time(t)`: Convert a time column to seconds and report the unit it came in: values above 600,000 are taken as µs.
 - `find_images(folder, max_depth=3)`: Dict lower-case file name and stem -> full path for every image in a folder, subfolders included.

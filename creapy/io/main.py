@@ -64,7 +64,7 @@ from creapy.formats import FIXATION_FIELDS, SACCADE_FIELDS
 from creapy.formats.tobii import load_prolab_data_export_chunked
 from creapy.misc.utils import find_images, grouping_from_stimulus_names, grouping_from_participant_names, \
     split_by_name_prefix
-from creapy.stats.visits import trial_order_known
+from creapy.stats.visits import trial_order_known, self_paced_exposure
 from creapy.aoi.aoi import AOI
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -83,6 +83,7 @@ class MainWindow(QMainWindow):
     MOBILE_VIEWS = ["Fixation Heatmap", "Fixation Scanpath", "Saccade Scanpath", "Saccade Directions",
                     "Areas of Interest", "Statistics", "Visits", "Revisits"]
     VISIT_VIEWS = ["Visits", "Revisits"]   # need visits to count: mobile recordings, or lab trials that repeat a stimulus
+    EXPOSURE_VIEWS = ["Saccade Similarity", "Scanpath Comparison", "Recurrence"]   # compare whole viewings of one fixed length
     DATASET_VIEWS = ["Visits", "Revisits"]   # computed over every stimulus at once, not per stimulus
     SETTINGS = {'lab': "Lab / screen (fixed presentation)", 'mobile': "Mobile, mapped onto snapshots"}
 
@@ -103,6 +104,7 @@ class MainWindow(QMainWindow):
         self.setting = 'lab'  # 'lab' or 'mobile', see SETTINGS / MOBILE_VIEWS
         self.trial_clock = False   # the trial column orders each participant's viewings across stimuli (see setup_workspace)
         self.repeats = False   # some participant viewed one stimulus in two or more trials
+        self.self_paced = False   # the participants chose their viewing time (trial lengths spread), see setup_workspace
         self.min_fix_dur_ms = 0   # fixations shorter than this are dropped before anything is computed
         self.intervals_path = None   # AOI-based export that gave the recording clock (t_abs), see attach_intervals_file
         self.df_events = None
@@ -305,32 +307,61 @@ class MainWindow(QMainWindow):
             if not available and name in self.VISIT_VIEWS:
                 summary = f"<b>Not available for this recording.</b> {glossary.LAB_UNAVAILABLE[name]}<br><br>" \
                           f"<i>Mobile recordings and lab trials that repeat a stimulus: {summary}</i>"
-            elif not available:
+            elif not available and self.setting == 'mobile':
                 summary = f"<b>Not available for mobile eye tracking on snapshots.</b> " \
                           f"{glossary.MOBILE_UNAVAILABLE[name]}<br><br>" \
                           f"<i>Lab recordings: {summary}</i>"
+            elif not available:
+                summary = f"<b>Not available for self-paced viewing.</b> {glossary.SELF_PACED_UNAVAILABLE[name]}" \
+                          f"<br><br><i>Recordings with a fixed viewing time: {summary}</i>"
+            elif name == "Time Series" and self.self_paced_lab():
+                summary = f"{summary}<br><br>{glossary.SELF_PACED_NOTE}"
             item.setToolTip(widget_utils.rich_tooltip(summary))
+        self.time_series_toolbar.set_self_paced(self.self_paced_lab())
         current = self.left_toolbar.currentRow()
         if current >= 0 and (not self.view_available(self.VIEWS[current])
                              or (not shown and self.VIEWS[current] in self.ADVANCED_VIEWS)):
             self.left_toolbar.setCurrentRow(0)
 
+    def update_status_setting(self):
+        if not getattr(self, 'stim_dfs', None):
+            self.status_setting.setText("")
+            return
+        self.status_setting.setText(glossary.SELF_PACED_SETTING if self.self_paced_lab() else self.SETTINGS[self.setting])
+        tip = "Change under Analysis > Recording Setting"
+        self.status_setting.setToolTip(f"{glossary.SELF_PACED_STATUS_TIP}\n\n{tip}" if self.self_paced_lab() else tip)
+        if hasattr(self, 'setting_actions'):
+            self.setting_actions['lab'].setText(glossary.SELF_PACED_SETTING if self.self_paced else self.SETTINGS['lab'])
+
     def view_available(self, name):
         if name in self.VISIT_VIEWS:
             return self.setting == 'mobile' or self.repeats
-        return self.setting != 'mobile' or name in self.MOBILE_VIEWS
+        if self.setting == 'mobile':
+            return name in self.MOBILE_VIEWS
+        return not (self.self_paced and name in self.EXPOSURE_VIEWS)
+
+    def caption_params(self, params):
+        return dict(params, self_paced=self.self_paced_lab())
+
+    def self_paced_lab(self):
+        """Lab recording whose participants chose their viewing time (status bar: self-paced viewing)."""
+        return self.setting != 'mobile' and self.self_paced
+
+    def free_viewing(self):
+        """The viewing time was up to the viewer: mobile recordings, or a self-paced lab recording."""
+        return self.setting == 'mobile' or self.self_paced
 
     def set_setting(self, setting, render=True):
         assert setting in self.SETTINGS
         self.setting = setting
         for key, action in self.setting_actions.items():
             action.setChecked(key == setting)
-        self.status_setting.setText(self.SETTINGS[setting] if getattr(self, 'stim_dfs', None) else "")
+        self.update_status_setting()
         if not hasattr(self, 'left_toolbar'):
             return
-        self.filter_bar.set_visit_mode(setting == 'mobile')
+        self.filter_bar.set_visit_mode(self.free_viewing(), unit='visit' if setting == 'mobile' else 'viewing')
         self.update_export_aoi_controls()
-        if setting == 'mobile' and self.compare and self.compare.get('kind') == 'time':
+        if self.free_viewing() and self.compare and self.compare.get('kind') == 'time':
             self.compare = None   # time windows are not offered for mobile eye tracking
             self.update_compare_indicator()
         self.apply_advanced_views()
@@ -1481,7 +1512,7 @@ class MainWindow(QMainWindow):
         attr_path = project_io.relocate(attributes.get('path'), project_dir)
         if attr_path:
             self.import_attributes(attr_path, id_col=attributes.get('id_col'), quiet=True)
-        if state.get('compare') and not (self.setting == 'mobile' and state['compare'].get('kind') == 'time'):
+        if state.get('compare') and not (self.free_viewing() and state['compare'].get('kind') == 'time'):
             self.compare = dict(state['compare'])
             if self.compare.get('kind') == 'time':
                 self.compare['items'] = [tuple(w) for w in self.compare['items']]
@@ -1492,7 +1523,8 @@ class MainWindow(QMainWindow):
                     self.compare = None
             self.update_compare_indicator()
         view = state.get('view')
-        if view in self.VIEWS and (view not in self.ADVANCED_VIEWS or self.advanced_views_shown()):
+        if view in self.VIEWS and (view not in self.ADVANCED_VIEWS or self.advanced_views_shown()) \
+                and self.view_available(view):
             self.left_toolbar.setCurrentRow(self.VIEWS.index(view))
         self.schedule_current_view(delay=30)
         self.setWindowTitle(f"creapy.io - {os.path.basename(path)}")
@@ -1585,6 +1617,8 @@ class MainWindow(QMainWindow):
         self.trial_clock = trial_order_known(df_all, mapping)
         self.repeats = self.trial_clock and bool((df_all.groupby([mapping['subj_index_col'], mapping['stim_col']])
                                                   [mapping['trial_col']].nunique() > 1).any())
+        self.self_paced = is_fixation and self_paced_exposure(df_all, mapping)
+        self.log.log('design', trial_clock=self.trial_clock, repeats=self.repeats, self_paced=self.self_paced)
         self.derived_grouping = split_by_name_prefix(
             grouping_from_stimulus_names(self.stimulus_names_per_participant())
             or grouping_from_participant_names(self.all_subjects))   # condition read off the names, for the rosters
@@ -2063,7 +2097,8 @@ class MainWindow(QMainWindow):
                'stim': os.path.basename(path), 'stim_value': str(self.stim_values.get(path, path)),
                'filtered_participants': participants is not None,
                'selected_subject': participants[0] if participants and len(participants) == 1 else None,
-               'vmax': vmax, 'setting': self.setting,
+               'vmax': vmax, 'setting': self.setting, 'self_paced': self.self_paced_lab(),
+               't_range': self.filter_bar.t_range() if subjects == 'filter' else None,
                'roster': None}
         if self.zero_rows_enabled():
             ctx['roster'] = list(self.all_subjects) if views.dataset_level(view_name, params) else self.roster_for(path)
@@ -2268,7 +2303,7 @@ class MainWindow(QMainWindow):
             plt.close(fig)
             self.show_table(result[0], result[1])
             return
-        self.show_figure(fig, glossary.figure_caption(view_name, params) if axes_kind != 'image' else None,
+        self.show_figure(fig, glossary.figure_caption(view_name, self.caption_params(params)) if axes_kind != 'image' else None,
                          zoom_key=(view_name, self.current_path, axes_kind, len(panels), params.get('display')))
         self.current_axes_kind = axes_kind
         self.current_table = result[0] if isinstance(result, tuple) else result
@@ -2337,7 +2372,7 @@ class MainWindow(QMainWindow):
             return
         base_fix, _ = self.base_datasets(self.current_path)
         dialog = CompareDialog(list(self.stim_dfs), self.grouping, base_fix.t_max, parent=self, current=self.compare,
-                               allow_time=self.setting != 'mobile')
+                               allow_time=not self.free_viewing())
         if not dialog.exec():
             return
         spec = dialog.get_spec()
@@ -2425,7 +2460,7 @@ class MainWindow(QMainWindow):
                 table, caption = (result if isinstance(result, tuple) else (result, None))
                 if caption is None:
                     out = os.path.join(folder, f"{stim_name}_{view_slug}.png")
-                    with self.caption_on_figure(fig, glossary.figure_caption(view_name, params), axes_kind):
+                    with self.caption_on_figure(fig, glossary.figure_caption(view_name, self.caption_params(params)), axes_kind):
                         fig.savefig(out, dpi=200, bbox_inches="tight", pad_inches=0, facecolor=fig.get_facecolor())
                     written.append(out)
                 if isinstance(table, pd.DataFrame):

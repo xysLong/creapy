@@ -13,7 +13,8 @@ from creapy.stats import coefficient_k, fixation_k, participant_table, group_com
 from creapy.stats import visit_table, episodes, stimulus_totals, stimulus_sequence, session_summary, show_visit_timeline
 from creapy.stats import area_visit_table, aoi_totals_over_stimuli, unit_summary, participants_over_stimuli
 from creapy.stats import revisit_table, revisit_summary, show_revisit_bars, show_stay_matrix, clock_kind, trial_order_known
-from creapy.stats import value_series, show_measure_curve, split_by_group
+from creapy.stats import trial_lengths, self_paced_exposure
+from creapy.stats import value_series, show_measure_curve, split_by_group, still_viewing_until
 from creapy.stats import participant_rqa, cross_recurrence_table, show_recurrence_plot
 from creapy.stats import participant_periodogram, dominant_period, show_periodogram, morlet_scalogram, show_scalogram
 from creapy.similarity.heatmatch_result import PairwiseSimilarityResult, HeatMatchSimilarityResult

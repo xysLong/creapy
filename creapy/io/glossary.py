@@ -26,6 +26,40 @@ LAB_UNAVAILABLE = {
 }
 
 
+SELF_PACED_UNAVAILABLE = {
+    "Saccade Similarity": "Compares whole eye-movement patterns of two viewers who saw the same image for the same "
+                          "time. Here the participants chose their own viewing time (the trials of one picture differ "
+                          "widely in length), so a pattern from a brief look would be set against one from a long "
+                          "one.",
+    "Scanpath Comparison": "Compares whole scanpaths of two viewers who saw the same image for the same time. Here the "
+                           "participants chose their own viewing time, so the scanpaths differ widely in length.",
+    "Recurrence": "Needs one continuous viewing of a fixed length per person; here the participants chose their own "
+                  "viewing time, so the recurrence rates follow the length of the viewing.",
+}
+SELF_PACED_SETTING = "Lab / screen (self-paced viewing)"
+SELF_PACED_STATUS_TIP = ("Read off the trial lengths: the participants chose how long they looked, so the trials of "
+                         "one picture differ widely in length. Curves run over the first viewing of each participant "
+                         "and turn dashed once a quarter of them have stopped looking; the time filter means the first "
+                         "seconds of each viewing; Statistics counts viewings; analyses that compare whole viewings of "
+                         "a fixed length are greyed out (hover over them for the reason).")
+SELF_PACED_NOTE = ("<b>Self-paced viewing.</b> The curve runs over the first viewing of each participant and turns "
+                   "dashed once a quarter of them have stopped looking: beyond that it averages fewer, and other, "
+                   "people.")
+TIME_SERIES_HINT = ("Mean over participants (each weighted equally) smoothed along the viewing time; the dashed tail "
+                    "marks the last 5 s where fewer data remain. K &gt; 0 = focal, K &lt; 0 = ambient (Krejtz et al. "
+                    "2016).")
+TIME_SERIES_HINT_SELF_PACED = ("Mean over the first viewing of each participant (each weighted equally) smoothed along "
+                               "the viewing time; the line turns dashed once a quarter of them have stopped looking. "
+                               "K &gt; 0 = focal, K &lt; 0 = ambient (Krejtz et al. 2016).")
+FIRST_SECONDS_TIP = {
+    'visit': "Only the first seconds of every visit of the snapshot: what visitors look at when they arrive. "
+             "Visits shorter than this count completely. Later windows are not offered, because they would only "
+             "contain the visitors who stayed that long.",
+    'viewing': "Only the first seconds of every viewing of the picture: what people look at first. Viewings shorter "
+               "than this count completely. Later windows are not offered, because they would only contain the "
+               "participants who kept looking that long.",
+}
+
 MOBILE_UNAVAILABLE = {
     "Saccade Heatmap": "Its smoothing is set in image pixels, but one pixel of a wall photo is a small eye movement "
                        "for a visitor far away and a large one up close, so the densities of different visitors "
@@ -558,6 +592,9 @@ def figure_caption(view, params):
                     "that rhythm.")
         if display == 'Scalogram':
             return "Morlet scalogram of the mean curve: which rhythms (y) are present at which moment (x)."
+        if params.get('self_paced') and base:
+            base = base.replace("of all participants", "over the first viewing of each participant").replace(
+                "dashed tail = fewer viewers remain", "dashed = a quarter of them had stopped looking")
         return base or None
     if view in ("Saccade Similarity", "Scanpath Comparison"):
         parts = [SCORE_CAPTIONS.get(params.get('which'), ""), PAIRWISE_VIEW_CAPTIONS.get(params.get('view'), "")]

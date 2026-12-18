@@ -273,6 +273,59 @@ def lab_table(plan):
     return pd.DataFrame.from_records(ls), mapping
 
 
+def self_paced_lab_table(plan):
+    """lab_table whose trial lengths are up to the participant: plan maps participant -> [(image, n_fixations), ...]."""
+    ls = []
+    for subj, seq in plan.items():
+        for trial, (img, n) in enumerate(seq, start=1):
+            for k in range(n):
+                ls.append({'RECORDING_SESSION_LABEL': subj, 'TRIAL_INDEX': trial, 'image': img,
+                           'CURRENT_FIX_START': 100 + 300 * k, 'CURRENT_FIX_DURATION': 200,
+                           'CURRENT_FIX_X': 20 + 40 * (k % 4), 'CURRENT_FIX_Y': 30 + 10 * (k % 3)})
+    return pd.DataFrame.from_records(ls), lab_table({})[1]
+
+
+SELF_PACED_PLAN = {'P1': [('A', 40), ('B', 3), ('A', 2), ('C', 20)], 'P2': [('A', 5), ('B', 30), ('C', 2)],
+                   'P3': [('C', 50), ('B', 10), ('A', 25), ('B', 4)]}
+
+
+def test_trial_lengths_tell_fixed_from_self_paced_exposure():
+    from creapy.stats.visits import trial_lengths, self_paced_exposure
+    df, mapping = lab_table({'P1': ['A', 'B', 'A', 'C'], 'P2': ['A', 'B', 'C'], 'P10': ['C', 'B']})
+    df_len = trial_lengths(df, mapping)
+    assert len(df_len) == 9 and np.allclose(df_len['length_s'], 0.8) and (df_len['n_fixations'] == 3).all()
+    p1a = df_len[(df_len['participant'] == 'P1') & (df_len['stimulus'] == 'A')].sort_values('trial')
+    assert list(p1a['encounter']) == [1, 2] and list(p1a['trial']) == [1, 3]
+    assert not self_paced_exposure(df, mapping)   # every trial as long as the display
+    df_sp, mapping = self_paced_lab_table(SELF_PACED_PLAN)
+    df_len = trial_lengths(df_sp, mapping)
+    a = df_len[df_len['stimulus'] == 'A'].set_index(['participant', 'encounter'])['length_s']
+    assert np.isclose(a[('P1', 1)], 11.9) and np.isclose(a[('P1', 2)], 0.5) and np.isclose(a[('P2', 1)], 1.4)
+    assert self_paced_exposure(df_sp, mapping)
+    df_once = df_sp.copy()
+    df_once['CURRENT_FIX_DURATION'] = df_once['CURRENT_FIX_DURATION'].astype(str)   # text durations still parse
+    assert self_paced_exposure(df_once, mapping)
+    assert not self_paced_exposure(df_sp, dict(mapping, fix_dur_col='missing'))
+    df_text = df_sp.copy()   # text labels order naturally, missing labels last
+    df_text['TRIAL_INDEX'] = df_text['TRIAL_INDEX'].map(lambda k: f"trial_{k * 5}" if k != 2 else None)
+    df_len = trial_lengths(df_text, mapping)
+    p1 = df_len[df_len['participant'] == 'P1'].sort_values('encounter')
+    assert list(p1[p1['stimulus'] == 'A']['trial']) == ['trial_5', 'trial_15']
+    assert p1[p1['stimulus'] == 'B']['trial'].isna().all() and (p1[p1['stimulus'] == 'B']['encounter'] == 1).all()
+    assert self_paced_exposure(df_text, mapping)
+    df_half = df_sp.copy()   # one picture spread, two uniform: the median over pictures decides
+    df_half.loc[df_half['image'] != 'A', 'CURRENT_FIX_START'] = df_half['CURRENT_FIX_START'] % 300 + 100
+    assert not self_paced_exposure(df_half, mapping)
+
+
+def test_trial_order_values():
+    from creapy.misc.utils import trial_order_values
+    assert list(trial_order_values(pd.Series([3, 1, 2]))) == [3., 1., 2.]
+    assert list(trial_order_values(pd.Series(['10', '2', None]))) == [10., 2., np.inf]
+    assert list(trial_order_values(pd.Series(['t10', 't2', 't1', None]))) == [2., 1., 0., np.inf]
+    assert list(trial_order_values(pd.Series([2.0, np.nan, 1.0]))) == [2., np.inf, 1.]
+
+
 def test_trial_order_gives_a_clock_and_revisits(tmp_path):
     from creapy.stats.visits import (trial_order_known, clock_kind, revisit_table, revisit_summary, show_revisit_bars,
                                      show_stay_matrix, area_visit_table)

@@ -80,9 +80,9 @@ class SaccadeData(StimulusGaze):
 
         self._profile_cache: dict = {}
 
-    def subset(self, subjects=None, t_range=None):
-        """A new SaccadeData with only the selected participants and/or time window."""
-        mask = self.subset_rows(subjects=subjects, t_range=t_range)
+    def subset(self, subjects=None, t_range=None, rows=None):
+        """A new SaccadeData with only the selected participants, time window and/or rows (a boolean mask)."""
+        mask = self.subset_rows(subjects=subjects, t_range=t_range, rows=rows)
         assert mask.any(), "The selection leaves no saccades."
         df_ = self.df[mask].copy()
         df_[self.t_col] = self.t[mask].to_numpy()

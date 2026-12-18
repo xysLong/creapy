@@ -1,7 +1,30 @@
 # Changelog
 
-## 0.2.4 (unreleased)
+## 0.2.4 (2026-12-18)
 
+Self-paced viewing
+- A lab recording whose participants chose their own viewing time is recognised at import (the median over the
+  pictures of the ratio between the upper and the lower quartile of the trial lengths exceeds 1.5; library
+  `trial_lengths`, `self_paced_exposure`) and shown in the status bar and the Recording Setting menu as self-paced
+  viewing. Analyses that compare whole viewings of one fixed length (Saccade Similarity, Scanpath Comparison,
+  Recurrence) are greyed out with the reason, also when a saved project opens on one of them; the time filter means
+  the first seconds of each viewing; Compare Side by Side offers no time windows and a saved time-window comparison
+  is not restored; the Statistics tables gain n_visits and mean_visit_s (`participant_table(visits=True)`,
+  `participants_over_stimuli(visits=True)`). Fixed presentations are unchanged.
+- Time Series under self-paced viewing: the curves run over the first viewing of each participant (library
+  `first_encounters` on both datasets, cached and sharing the areas; `first_encounter_rows`, `subset(rows=)`) and
+  turn dashed at the time when a quarter of them had stopped looking (`still_viewing_until`, `viewing_ends`;
+  `make_aoi_percentage_curve(t_valid=)`), because beyond it the mean averages fewer, and other, people. Title and
+  axis say so; under a time filter that ends earlier nothing is dashed.
+- Trial times given as absolute recording times are now made relative to each trial, not to each participant's
+  first trial, so repeated viewings of a picture start at zero like the others. Trial labels that are not numbers
+  are ordered naturally (`trial_order_values`), missing labels last.
+
+Tables
+- The group boxplot of a self-paced recording still opens on n_fixations (n_visits follows it); the All stimuli
+  captions define n_visits, mean_visit_s and n_visits_mean; the Statistics AOI metrics caption defines n_visits and
+  revisits like the Areas of Interest one; the figure caption of a Time Series names the first-viewing rule. Area
+  names that differ only in case keep one order between runs.
 - Table captions say what the revisit columns count: `revisits` in the AOI metrics table (runs inside an area
   after the first), `n_revisits` in Visits totals and sequence (episodes after the first) against the returns of
   the view Revisits (a stay at another stimulus in between).

@@ -109,9 +109,13 @@ class FixationData(StimulusGaze):
         self.cache_aoi_metrics = {}  # (names with AOI identities, reference) -> table
         self.cache_aoi_mask = {}  # (name, id(aoi)) -> bool array per fixation
 
-    def subset(self, subjects=None, t_range=None):
-        """A new FixationData with only the selected participants."""
-        mask = self.subset_rows(subjects=subjects, t_range=t_range)
+    def event_duration_s(self):
+        """Duration of every fixation in seconds, aligned with self.df."""
+        return self.fix_dur / (1000. if self.dur_unit == 'ms' else 1.)
+
+    def subset(self, subjects=None, t_range=None, rows=None):
+        """A new FixationData with only the selected participants, time window and/or rows (a boolean mask)."""
+        mask = self.subset_rows(subjects=subjects, t_range=t_range, rows=rows)
         assert mask.any(), "The selection leaves no fixations."
         df_ = self.df[mask].copy()
         df_[self.t_col] = self.t[mask].to_numpy()
@@ -315,17 +319,21 @@ class FixationData(StimulusGaze):
         return self.cache_aoi_percentage_curve[(interpolation_step, sigma)]
 
     def make_aoi_percentage_curve(self, ax0, ax1, interpolation_step=0.01, sigma=5, n_std=0.05,
-                                  color=None, names=None):
-        """Plot into ax1 how the share of fixation time inside each AOI evolves over viewing time."""
+                                  color=None, names=None, t_valid=None):
+        """Plot into ax1 how the share of fixation time inside each AOI evolves over viewing time (dashed after
+        t_valid, when given)."""
         t_new, aoi_name_to_ms = self.__compute_aoi_percentage_curve(interpolation_step, sigma)
         if ax0 is not None:
             self.plot_setup(ax0)
         palette = plt.get_cmap('tab10')
+        solid = np.ones(len(t_new), dtype=bool) if t_valid is None else t_new <= t_valid
         for i, (name, (m, s)) in enumerate(aoi_name_to_ms.items()):
             if names is not None and name not in names:
                 continue
             c = color if (color is not None and len(aoi_name_to_ms) == 1) else palette(i % 10)
-            ax1.plot(t_new, m, color=c, label=name)
+            ax1.plot(t_new[solid], m[solid], color=c, label=name)
+            if not solid.all():
+                ax1.plot(t_new[~solid], m[~solid], color=c, ls='dashed')
             if 0. < n_std <= 1.:
                 ax1.fill_between(t_new, m - n_std * s, m + n_std * s, alpha=0.1, color=c)
         ax1.yaxis.set_major_formatter(ticker.PercentFormatter(xmax=1, decimals=0))
